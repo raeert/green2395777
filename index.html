@@ -168,13 +168,14 @@
     // 돌림판 설정
     const NUM_SLICES = 10;
     const SLICE_ANGLE = 360.0 / NUM_SLICES;
-    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 40회)
-    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 40 : 1);
-    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 49개
+    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 36회 = 이미 나간 10개 + 남은 26개)
+    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 36 : 1);
+    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 45개
     // 일반 번호(1~9번)가 남아있을 때 10번이 당첨될 고정 확률 (0.50 = 50%)
     const TEN_PROB = 0.50;
-    // 지금까지 뽑힌 번호 (10번 4개, 5번 1개, 7번 1개) -> 남은 선물 43개 (10번 36개 남음, 5·7번 비활성화)
-    const INITIAL_HISTORY = [10, 10, 10, 10, 5, 7];
+    // 지금까지 뽑힌 번호 총합 (10번 10개, 5번 1개, 7번 1개, 4번 1개 -> 총 13개)
+    // 남은 선물: 45 - 13 = 32개 (10번 26개 남음, 1·2·3·6·8·9번 각 1개 남음, 4·5·7번 비활성화)
+    const INITIAL_HISTORY = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 5, 7, 4];
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
