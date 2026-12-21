@@ -168,11 +168,11 @@
     // 돌림판 설정
     const NUM_SLICES = 10;
     const SLICE_ANGLE = 360.0 / NUM_SLICES;
-    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 31회)
-    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 31 : 1);
-    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 40개
-    // 10번 당첨 가중치 (1~9번은 1.0, 10번은 2.5배 → 모두 남아있을 때 약 21.7%)
-    const TEN_WEIGHT = 6.0;
+    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 40회)
+    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 40 : 1);
+    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 49개
+    // 일반 번호(1~9번)가 남아있을 때 10번이 당첨될 고정 확률 (0.45 = 45%)
+    const TEN_PROB = 0.45;
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
@@ -1413,16 +1413,19 @@
             available = Array.from({ length: NUM_SLICES }, (_, i) => i);
           }
 
-          // 가중치 랜덤 추첨: 1~9번은 1.0, 10번(인덱스 9)은 TEN_WEIGHT(2.5)
-          const totalWeight = available.reduce((sum, idx) => sum + (idx === 9 ? TEN_WEIGHT : 1.0), 0);
-          let r = Math.random() * totalWeight;
-          let targetIdx = available[0];
-          for (const idx of available) {
-            r -= idx === 9 ? TEN_WEIGHT : 1.0;
-            if (r <= 0) {
-              targetIdx = idx;
-              break;
+          // 남은 숫자에 비례하는 고정 확률 추첨 (10번: 45%, 나머지 번호: 55% 공평 분배)
+          const hasTen = available.includes(9);
+          const others = available.filter((idx) => idx !== 9);
+          let targetIdx;
+
+          if (hasTen && others.length > 0) {
+            if (Math.random() < TEN_PROB) {
+              targetIdx = 9;
+            } else {
+              targetIdx = choice(others);
             }
+          } else {
+            targetIdx = choice(available);
           }
 
           arrowRelAngle = (targetIdx + rand(0.22, 0.78)) * SLICE_ANGLE;
