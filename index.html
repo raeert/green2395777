@@ -160,6 +160,7 @@
     const FONT_BTN = makeFont(24, true);
     const FONT_STAGE_MD = makeFont(38, true);
     const FONT_STAGE_LG = makeFont(54, true);
+    const FONT_GIMMICK = makeFont(58, true);
     const FONT_RESULT = makeFont(38, true);
     const FONT_CONGRATS = makeFont(26, true);
     const FONT_SUB = makeFont(19, false);
@@ -168,14 +169,14 @@
     // 돌림판 설정
     const NUM_SLICES = 10;
     const SLICE_ANGLE = 360.0 / NUM_SLICES;
-    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 36회 = 이미 나간 10개 + 남은 26개)
-    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 36 : 1);
-    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 45개
-    // 일반 번호(1~9번)가 남아있을 때 10번이 당첨될 고정 확률 (0.50 = 50%)
-    const TEN_PROB = 0.50;
-    // 지금까지 뽑힌 번호 총합 (10번 10개, 5번 1개, 7번 1개, 4번 1개 -> 총 13개)
-    // 남은 선물: 45 - 13 = 32개 (10번 26개 남음, 1·2·3·6·8·9번 각 1개 남음, 4·5·7번 비활성화)
-    const INITIAL_HISTORY = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 5, 7, 4];
+    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 29회 = 이미 나간 10개 + 남은 19개)
+    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 29 : 1);
+    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 38개
+    // 일반 번호(1번, 6번)가 남아있을 때 10번 당첨 확률 80%, 1번 10%, 6번 10%
+    const TEN_PROB = 0.80;
+    // 지금까지 뽑힌 번호 (10번 10개 + 1·6번을 제외한 2,3,4,5,7,8,9번 각 1개 = 총 17개 차감)
+    // 남은 선물: 38 - 17 = 21개 (10번 19개, 1번 1개, 6번 1개)
+    const INITIAL_HISTORY = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 2, 3, 4, 5, 7, 8, 9];
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
@@ -992,7 +993,7 @@
       targetCtx.stroke();
     }
 
-    function drawSpotlightOverlay(targetCtx, spotX, spotY, isLocked, lockElapsed) {
+    function drawSpotlightOverlay(targetCtx, spotX, spotY, isLocked, lockElapsed, isTwistActive, twistTime) {
       const pulse = isLocked ? 1.0 - 0.05 * Math.sin(Math.min(1.0, lockElapsed / 0.22) * Math.PI) : 1.0;
       const brushR = Math.floor(SPOTLIGHT_RADIUS * pulse);
       const innerR = Math.max(0, brushR - SPOTLIGHT_FEATHER);
@@ -1016,10 +1017,16 @@
       targetCtx.drawImage(spotlightCanvas, 0, 0);
 
       const ringInset = Math.floor(24 * UI_SCALE);
+      let ringStroke = isLocked ? rgb([255, 232, 130], 125 / 255) : rgb([255, 245, 200], 68 / 255);
+      if (isTwistActive) {
+        const blinkIdx = Math.floor(twistTime * 16) % 2;
+        ringStroke = blinkIdx === 0 ? rgb([255, 65, 95], 0.92) : rgb([70, 235, 255], 0.92);
+      }
+
       targetCtx.beginPath();
       targetCtx.arc(spotX, spotY, brushR - ringInset, 0, Math.PI * 2);
-      targetCtx.strokeStyle = isLocked ? rgb([255, 232, 130], 125 / 255) : rgb([255, 245, 200], 68 / 255);
-      targetCtx.lineWidth = 2;
+      targetCtx.strokeStyle = ringStroke;
+      targetCtx.lineWidth = isTwistActive ? 4 : 2;
       targetCtx.stroke();
 
       if (isLocked && lockElapsed < 0.35) {
@@ -1027,8 +1034,10 @@
         const expandR = brushR - ringInset + 32 * UI_SCALE * ringT;
         targetCtx.beginPath();
         targetCtx.arc(spotX, spotY, expandR, 0, Math.PI * 2);
-        targetCtx.strokeStyle = rgb([255, 225, 100], ((165 * (1.0 - ringT)) / 255));
-        targetCtx.lineWidth = 2;
+        targetCtx.strokeStyle = isTwistActive
+          ? rgb([255, 80, 120], (210 * (1.0 - ringT)) / 255)
+          : rgb([255, 225, 100], (165 * (1.0 - ringT)) / 255);
+        targetCtx.lineWidth = isTwistActive ? 3 : 2;
         targetCtx.stroke();
       }
     }
@@ -1202,6 +1211,7 @@
     let spotlightPos = [WHEEL_CX, WHEEL_CY - Math.floor(180 * UI_SCALE)];
     let spotlightLocked = false;
     let pendingWinningIdx = null;
+    let isTwistSpotlight = false; // 10번이 아닐 때 발동되는 반전 기믹 플래그
 
     let alignStartAngle = 0.0;
     let alignTargetAngle = 0.0;
@@ -1275,6 +1285,7 @@
       winningIdx = null;
       pendingWinningIdx = null;
       spotlightLocked = false;
+      isTwistSpotlight = false;
       zoomActive = false;
       resultTimer = 0.0;
       fireworkQueue = [];
@@ -1419,7 +1430,7 @@
             });
           }
 
-          // 남은 숫자에 비례하는 고정 확률 추첨 (10번: 50%, 나머지 번호: 50% 공평 분배)
+          // 고정 확률 추첨 (1번, 6번이 모두 남았을 때: 10번 80% / 1번 10% / 6번 10%)
           const hasTen = available.includes(9);
           const others = available.filter((idx) => idx !== 9);
           let targetIdx;
@@ -1428,7 +1439,7 @@
             if (Math.random() < TEN_PROB) {
               targetIdx = 9;
             } else {
-              targetIdx = choice(others);
+              targetIdx = choice(others); // 1번, 6번이 남았을 때 각각 10%씩 균등 분배
             }
           } else {
             targetIdx = choice(available);
@@ -1454,9 +1465,10 @@
           wheelSpeed = 0.0;
           state = STATE_SPOTLIGHT;
           spotlightTimer = 0.0;
-          spotlightDuration = rand(1.25, 1.55);
           spotlightLocked = false;
           pendingWinningIdx = Math.floor(arrowRelAngle / SLICE_ANGLE) % NUM_SLICES;
+          isTwistSpotlight = pendingWinningIdx !== 9; // 10번이 아닐 경우(1번 or 6번) 반전 기믹 발동!
+          spotlightDuration = isTwistSpotlight ? 2.15 : rand(1.25, 1.55);
 
           const stuckScreenAngle = mod(wheelAngle + arrowRelAngle, 360);
           spotlightWaypoints = buildSpotlightWaypoints(spotlightPos, stuckScreenAngle);
@@ -1519,6 +1531,15 @@
     }
 
     function render() {
+      ctx.save();
+
+      // 10번이 아닐 때 스포트라이트 구간에서 화면 미세 쉐이크
+      const isTwistActive = state === STATE_SPOTLIGHT && isTwistSpotlight;
+      if (isTwistActive) {
+        const shakeAmt = Math.floor(4.5 * UI_SCALE);
+        ctx.translate(randInt(-shakeAmt, shakeAmt), randInt(-shakeAmt, shakeAmt));
+      }
+
       ctx.fillStyle = rgb(BG_COLOR);
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
@@ -1573,7 +1594,30 @@
       if (state === STATE_DECELERATING || state === STATE_SPOTLIGHT) {
         const lockStart = spotlightDuration * spotlightLockRatio;
         const lockElapsed = state === STATE_SPOTLIGHT ? Math.max(0.0, spotlightTimer - lockStart) : 0.0;
-        drawSpotlightOverlay(ctx, spotlightPos[0], spotlightPos[1], spotlightLocked, lockElapsed);
+        drawSpotlightOverlay(ctx, spotlightPos[0], spotlightPos[1], spotlightLocked, lockElapsed, isTwistActive, spotlightTimer);
+
+        // 반전 기믹: 화면 깜빡임 & 경고 문구 "10번이 아닐수도 !!?"
+        if (isTwistActive) {
+          const strobePhase = Math.floor(spotlightTimer * 14) % 3;
+          if (strobePhase === 0) {
+            ctx.fillStyle = "rgba(255, 45, 85, 0.22)";
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          } else if (strobePhase === 1) {
+            ctx.fillStyle = "rgba(65, 225, 255, 0.14)";
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          }
+
+          // 경고 테두리 점멸
+          ctx.strokeStyle = strobePhase === 0 ? rgb([255, 65, 95], 0.9) : rgb([70, 235, 255], 0.9);
+          ctx.lineWidth = 8;
+          ctx.strokeRect(4, 4, WIDTH - 8, HEIGHT - 8);
+
+          // 바운스 + 깜빡임 텍스트
+          const bounce = 1.0 + 0.12 * Math.sin(spotlightTimer * 24.0);
+          const textCol = strobePhase === 0 ? [255, 95, 115] : strobePhase === 1 ? [255, 235, 95] : [115, 240, 255];
+          const textAlpha = Math.floor(spotlightTimer * 18) % 2 === 0 ? 1.0 : 0.72;
+          drawScaledText(ctx, "10번이 아닐수도 !!?", FONT_GIMMICK, textCol, WIDTH / 2, Math.floor(96 * UI_SCALE), bounce, textAlpha);
+        }
       }
 
       // 6. 파티클
@@ -1711,6 +1755,8 @@
         ctx.fillStyle = rgb(WHITE);
         ctx.fillText(btnLabel, resetRect.x + resetRect.w / 2, resetRect.y + resetRect.h / 2);
       }
+
+      ctx.restore();
     }
 
     function loop(timestamp) {
