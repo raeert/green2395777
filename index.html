@@ -171,8 +171,10 @@
     // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 40회)
     const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 40 : 1);
     const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 49개
-    // 일반 번호(1~9번)가 남아있을 때 10번이 당첨될 고정 확률 (0.45 = 45%)
-    const TEN_PROB = 0.45;
+    // 일반 번호(1~9번)가 남아있을 때 10번이 당첨될 고정 확률 (0.50 = 50%)
+    const TEN_PROB = 0.50;
+    // 지금까지 뽑힌 번호 (10번 4개, 5번 1개, 7번 1개) -> 남은 선물 43개 (10번 36개 남음, 5·7번 비활성화)
+    const INITIAL_HISTORY = [10, 10, 10, 10, 5, 7];
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
@@ -1210,7 +1212,7 @@
     let particles = [];
     let winningIdx = null;
     let arrowRelAngle = 0.0;
-    let history = [];
+    let history = [...INITIAL_HISTORY];
     let zoomActive = false;
     let zoomModalRect = { x: 0, y: 0, w: 0, h: 0 };
 
@@ -1265,7 +1267,7 @@
 
     function triggerReset() {
       if (history.length >= TOTAL_GIFTS) {
-        history = [];
+        history = [...INITIAL_HISTORY];
       }
       state = STATE_SPINNING;
       wheelSpeed = rand(8.8, 10.5);
@@ -1409,11 +1411,14 @@
             if ((hitCounts[i + 1] || 0) < MAX_HITS_PER_SLICE(i + 1)) available.push(i);
           }
           if (!available.length) {
-            history = [];
-            available = Array.from({ length: NUM_SLICES }, (_, i) => i);
+            history = [...INITIAL_HISTORY];
+            available = Array.from({ length: NUM_SLICES }, (_, i) => i).filter((i) => {
+              const cnt = history.filter((n) => n === i + 1).length;
+              return cnt < MAX_HITS_PER_SLICE(i + 1);
+            });
           }
 
-          // 남은 숫자에 비례하는 고정 확률 추첨 (10번: 45%, 나머지 번호: 55% 공평 분배)
+          // 남은 숫자에 비례하는 고정 확률 추첨 (10번: 50%, 나머지 번호: 50% 공평 분배)
           const hasTen = available.includes(9);
           const others = available.filter((idx) => idx !== 9);
           let targetIdx;
