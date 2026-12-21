@@ -172,7 +172,7 @@
     const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 31 : 1);
     const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 40개
     // 10번 당첨 가중치 (1~9번은 1.0, 10번은 2.5배 → 모두 남아있을 때 약 21.7%)
-    const TEN_WEIGHT = 2.5;
+    const TEN_WEIGHT = 4.0;
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
