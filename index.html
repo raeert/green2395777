@@ -171,6 +171,9 @@
     // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 31회)
     const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 31 : 1);
     const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 40개
+    // 10번 당첨 가중치 (1~9번은 1.0, 10번은 2.5배 → 모두 남아있을 때 약 21.7%)
+    const TEN_WEIGHT = 2.5;
+
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
     const WHEEL_R = Math.floor(275 * UI_SCALE);  // 206
@@ -1401,8 +1404,6 @@
           const hitCounts = {};
           for (const n of history) hitCounts[n] = (hitCounts[n] || 0) + 1;
 
-          const rawRelAngle = mod(90.0 - wheelAngle, 360.0);
-          const rawIdx = Math.floor(rawRelAngle / SLICE_ANGLE) % NUM_SLICES;
           let available = [];
           for (let i = 0; i < NUM_SLICES; i++) {
             if ((hitCounts[i + 1] || 0) < MAX_HITS_PER_SLICE(i + 1)) available.push(i);
@@ -1412,12 +1413,19 @@
             available = Array.from({ length: NUM_SLICES }, (_, i) => i);
           }
 
-          if (available.includes(rawIdx)) {
-            arrowRelAngle = rawRelAngle;
-          } else {
-            const targetIdx = choice(available);
-            arrowRelAngle = (targetIdx + rand(0.22, 0.78)) * SLICE_ANGLE;
+          // 가중치 랜덤 추첨: 1~9번은 1.0, 10번(인덱스 9)은 TEN_WEIGHT(2.5)
+          const totalWeight = available.reduce((sum, idx) => sum + (idx === 9 ? TEN_WEIGHT : 1.0), 0);
+          let r = Math.random() * totalWeight;
+          let targetIdx = available[0];
+          for (const idx of available) {
+            r -= idx === 9 ? TEN_WEIGHT : 1.0;
+            if (r <= 0) {
+              targetIdx = idx;
+              break;
+            }
           }
+
+          arrowRelAngle = (targetIdx + rand(0.22, 0.78)) * SLICE_ANGLE;
           decelFriction = rand(0.958, 0.968);
         }
       } else if (state === STATE_DECELERATING) {
