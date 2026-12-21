@@ -1,0 +1,1715 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>행운의 선물 화살 추첨기 (웹/스탠바이미 버전)</title>
+  <style>
+    /* 스탠바이미 터치스크린에서 롱프레스 시 화면 확대·텍스트 선택·스크롤 방지 */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #121622;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      touch-action: none;
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Nanum Gothic", sans-serif;
+    }
+
+    #canvasWrapper {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    canvas {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      touch-action: none;
+      cursor: default;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      border-radius: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvasWrapper">
+    <canvas id="gameCanvas"></canvas>
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. 기본 설정 및 상수 (roulette_prototype_2_2_2.py 1:1 매핑)
+    // =========================================================
+    const UI_SCALE = 0.75;
+    const WIDTH = Math.floor(900 * UI_SCALE);   // 675
+    const HEIGHT = Math.floor(860 * UI_SCALE);  // 645
+
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // 오프스크린 버퍼 (컷인, 스포트라이트, 확대 렌즈용)
+    const spotlightCanvas = document.createElement("canvas");
+    spotlightCanvas.width = WIDTH;
+    spotlightCanvas.height = HEIGHT;
+    const sCtx = spotlightCanvas.getContext("2d");
+
+    const CUTIN_W = Math.floor(650 * UI_SCALE); // 487
+    const CUTIN_H = Math.floor(330 * UI_SCALE); // 247
+    const cutinCanvas = document.createElement("canvas");
+    cutinCanvas.width = CUTIN_W;
+    cutinCanvas.height = CUTIN_H;
+    const cCtx = cutinCanvas.getContext("2d");
+
+    const LENS_SIZE = Math.floor(380 * UI_SCALE); // 285
+    const lensCanvas = document.createElement("canvas");
+    lensCanvas.width = LENS_SIZE;
+    lensCanvas.height = LENS_SIZE;
+    const lCtx = lensCanvas.getContext("2d");
+
+    // DPR(레티나/고해상도 디스플레이) 대응 리사이즈
+    function resizeCanvas() {
+      const wrapper = document.getElementById("canvasWrapper");
+      const maxW = wrapper.clientWidth;
+      const maxH = wrapper.clientHeight;
+      const scale = Math.min(maxW / WIDTH, maxH / HEIGHT);
+      const displayW = Math.floor(WIDTH * scale);
+      const displayH = Math.floor(HEIGHT * scale);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.style.width = displayW + "px";
+      canvas.style.height = displayH + "px";
+      canvas.width = Math.floor(WIDTH * dpr);
+      canvas.height = Math.floor(HEIGHT * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resizeCanvas);
+
+    // 로고 로드 (같은 폴더의 logo.png)
+    const LOGO_MAX_SIZE = 132;
+    const LOGO_MARGIN = 10;
+    let logoImg = null;
+    let logoLoaded = false;
+    const rawLogo = new Image();
+    rawLogo.onload = () => {
+      logoImg = rawLogo;
+      logoLoaded = true;
+    };
+    rawLogo.onerror = () => {
+      logoLoaded = false;
+    };
+    rawLogo.src = "logo.png";
+
+    // 색상 팔레트
+    const BG_COLOR = [18, 22, 34];
+    const BEZEL_DARK = [35, 42, 62];
+    const BEZEL_GOLD = [235, 185, 65];
+    const WHITE = [255, 255, 255];
+    const BLACK = [15, 15, 20];
+    const ARROW_OUTLINE = [20, 24, 36];
+    const BTN_RED = [225, 55, 65];
+    const BTN_HOVER = [245, 75, 85];
+    const BTN_PRESS = [185, 38, 48];
+    const BTN_READY = [235, 165, 45];
+    const GOLD_GLOW = [255, 225, 100];
+
+    const SPARKLE_COLORS = [
+      [255, 220, 105],
+      [255, 130, 145],
+      [115, 215, 255],
+      [125, 235, 180],
+      [205, 160, 255],
+    ];
+
+    const SLICE_COLORS = [
+      [220, 68, 68],
+      [52, 120, 215],
+      [46, 175, 115],
+      [235, 150, 45],
+      [145, 85, 210],
+      [40, 175, 195],
+      [225, 95, 145],
+      [85, 155, 65],
+      [75, 95, 205],
+      [215, 115, 55],
+      [175, 70, 165],
+      [45, 145, 165],
+      [205, 60, 95],
+      [115, 165, 55],
+      [95, 80, 185],
+    ];
+
+    // 폰트 설정
+    const FONT_FAMILY = '"Malgun Gothic", "Apple SD Gothic Neo", "Nanum Gothic", sans-serif';
+    const makeFont = (size, bold = false) => {
+      const s = Math.max(11, Math.round(size * UI_SCALE));
+      return `${bold ? "700" : "400"} ${s}px ${FONT_FAMILY}`;
+    };
+    const FONT_NUM = makeFont(25, true);
+    const FONT_ZOOM_NUM = makeFont(76, true);
+    const FONT_BTN = makeFont(24, true);
+    const FONT_STAGE_MD = makeFont(38, true);
+    const FONT_STAGE_LG = makeFont(54, true);
+    const FONT_RESULT = makeFont(38, true);
+    const FONT_CONGRATS = makeFont(26, true);
+    const FONT_SUB = makeFont(19, false);
+    const FONT_ZOOM_BADGE = makeFont(20, true);
+
+    // 돌림판 설정
+    const NUM_SLICES = 10;
+    const SLICE_ANGLE = 360.0 / NUM_SLICES;
+    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 31회)
+    const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 31 : 1);
+    const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 40개
+    const WHEEL_CX = Math.floor(WIDTH / 2);
+    const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
+    const WHEEL_R = Math.floor(275 * UI_SCALE);  // 206
+    const BTN_R = Math.floor(70 * UI_SCALE);     // 52
+    const IMPACT_R = Math.floor(168 * UI_SCALE); // 126
+
+    // 타이밍 설정
+    const CHARGE_DURATION = 2.0;
+    const CUTIN_DURATION = 2.5;
+    const CUTIN_IMPACT_TIME = 2.15;
+    const ALIGN_DURATION = 0.65;
+
+    // 스포트라이트 설정
+    const SPOTLIGHT_RADIUS = Math.floor(142 * UI_SCALE); // 106
+    const SPOTLIGHT_FEATHER = Math.floor(30 * UI_SCALE); // 22
+    const SPOTLIGHT_DARK_ALPHA = 248 / 255;
+
+    // 상태 상수
+    const STATE_SPINNING = "SPINNING";
+    const STATE_CHARGING = "CHARGING";
+    const STATE_CUTIN_FLIGHT = "CUTIN_FLIGHT";
+    const STATE_DECELERATING = "DECELERATING";
+    const STATE_SPOTLIGHT = "SPOTLIGHT";
+    const STATE_RESULT = "RESULT";
+
+    // =========================================================
+    // 2. 유틸리티 함수
+    // =========================================================
+    const degToRad = (deg) => (deg * Math.PI) / 180;
+    const rgb = (c, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
+    const rand = (min, max) => Math.random() * (max - min) + min;
+    const randInt = (min, max) => Math.floor(rand(min, max + 1));
+    const choice = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const mod = (n, m) => ((n % m) + m) % m;
+
+    function lerpColor(c1, c2, t) {
+      t = Math.max(0, Math.min(1, t));
+      return [
+        Math.floor(c1[0] + (c2[0] - c1[0]) * t),
+        Math.floor(c1[1] + (c2[1] - c1[1]) * t),
+        Math.floor(c1[2] + (c2[2] - c1[2]) * t),
+      ];
+    }
+
+    function getCyclingColor(timeSec, speed = 2.8) {
+      const pos = (timeSec * speed) % SPARKLE_COLORS.length;
+      const idx = Math.floor(pos);
+      const nextIdx = (idx + 1) % SPARKLE_COLORS.length;
+      return lerpColor(SPARKLE_COLORS[idx], SPARKLE_COLORS[nextIdx], pos - idx);
+    }
+
+    function drawRoundedRect(targetCtx, x, y, w, h, r) {
+      const radius = Math.min(r, w / 2, h / 2);
+      targetCtx.beginPath();
+      targetCtx.moveTo(x + radius, y);
+      targetCtx.arcTo(x + w, y, x + w, y + h, radius);
+      targetCtx.arcTo(x + w, y + h, x, y + h, radius);
+      targetCtx.arcTo(x, y + h, x, y, radius);
+      targetCtx.arcTo(x, y, x + w, y, radius);
+      targetCtx.closePath();
+    }
+
+    function drawPolygon(targetCtx, pts) {
+      if (!pts.length) return;
+      targetCtx.beginPath();
+      targetCtx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        targetCtx.lineTo(pts[i][0], pts[i][1]);
+      }
+      targetCtx.closePath();
+    }
+
+    function drawScaledText(targetCtx, text, font, color, cx, cy, scale = 1.0, alpha = 1.0) {
+      targetCtx.save();
+      targetCtx.translate(cx, cy);
+      targetCtx.scale(scale, scale);
+      targetCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      targetCtx.font = font;
+      targetCtx.textAlign = "center";
+      targetCtx.textBaseline = "middle";
+      targetCtx.fillStyle = rgb(BLACK);
+      targetCtx.fillText(text, 2, 2);
+      targetCtx.fillStyle = rgb(color);
+      targetCtx.fillText(text, 0, 0);
+      targetCtx.restore();
+    }
+
+    function inRect(px, py, rect) {
+      return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+    }
+
+    function buildSpotlightWaypoints(startPos, targetAngleDeg) {
+      const spotR = WHEEL_R * 0.68;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const offsets = [side * rand(125, 155), -side * rand(88, 115), 0.0];
+      const points = [startPos];
+      for (const off of offsets) {
+        const angRad = degToRad(targetAngleDeg + off);
+        points.push([WHEEL_CX + spotR * Math.cos(angRad), WHEEL_CY + spotR * Math.sin(angRad)]);
+      }
+      return points;
+    }
+
+    // =========================================================
+    // 3. 파티클 및 속도선 클래스
+    // =========================================================
+    class SparkParticle {
+      constructor(x, y, vx, vy, color, life, size = 4, gravity = 0.0) {
+        this.x = x;
+        this.y = y;
+        this.vx = vx * UI_SCALE;
+        this.vy = vy * UI_SCALE;
+        this.color = color;
+        this.life = life;
+        this.maxLife = life;
+        this.size = Math.max(2, Math.round(size * UI_SCALE));
+        this.gravity = gravity * UI_SCALE;
+      }
+      update(dt) {
+        this.x += this.vx * dt * 60;
+        this.y += this.vy * dt * 60;
+        this.vy += this.gravity * dt * 60;
+        this.vx *= 0.96;
+        this.vy *= 0.96;
+        this.life -= dt;
+      }
+      draw(targetCtx) {
+        if (this.life <= 0) return;
+        const ratio = this.life / this.maxLife;
+        const alpha = (235 / 255) * Math.pow(ratio, 1.2);
+        const r = Math.max(1, this.size * (0.4 + 0.6 * ratio));
+        targetCtx.beginPath();
+        targetCtx.arc(this.x, this.y, r, 0, Math.PI * 2);
+        targetCtx.fillStyle = rgb(this.color, alpha);
+        targetCtx.fill();
+      }
+    }
+
+    class SpeedStreak {
+      constructor(boxW, boxH, isDot = false) {
+        this.boxW = boxW;
+        this.boxH = boxH;
+        this.isDot = isDot;
+        this.reset(true);
+      }
+      reset(randomX = false) {
+        const margin = Math.floor(18 * UI_SCALE);
+        this.x = randomX ? rand(0, this.boxW) : this.boxW + rand(8, 90);
+        this.y = rand(margin, this.boxH - margin);
+        if (this.isDot) {
+          this.length = randInt(4, 6);
+          this.thickness = randInt(3, 5);
+          this.speed = rand(750, 1250) * UI_SCALE;
+          this.color = choice([[245, 65, 75], [255, 110, 95], [255, 210, 110]]);
+        } else {
+          this.length = rand(55, 145) * UI_SCALE;
+          this.thickness = randInt(4, 6);
+          this.speed = rand(1100, 1750) * UI_SCALE;
+          this.color = choice([[230, 52, 62], [250, 80, 85], [200, 40, 55]]);
+        }
+      }
+      update(dt, speedScale = 1.0) {
+        this.x -= this.speed * speedScale * dt;
+        if (this.x + this.length < -16) this.reset(false);
+      }
+      draw(targetCtx) {
+        targetCtx.fillStyle = rgb(this.color);
+        if (this.isDot) {
+          targetCtx.beginPath();
+          targetCtx.arc(this.x, this.y, this.thickness, 0, Math.PI * 2);
+          targetCtx.fill();
+        } else {
+          drawRoundedRect(targetCtx, this.x, this.y - this.thickness / 2, this.length, this.thickness, this.thickness / 2);
+          targetCtx.fill();
+        }
+      }
+    }
+
+    function spawnFirework(particles, cx, cy, baseColor) {
+      const count = 30;
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + rand(-0.08, 0.08);
+        const speed = rand(2.2, 5.4);
+        const col = lerpColor(baseColor, WHITE, rand(0.0, 0.45));
+        particles.push(
+          new SparkParticle(cx, cy, Math.cos(angle) * speed, Math.sin(angle) * speed, col, rand(0.85, 1.35), randInt(3, 5), 0.06)
+        );
+      }
+    }
+
+    // =========================================================
+    // 4. 그리기 함수
+    // =========================================================
+    function drawBackgroundEqualizer(targetCtx, isCharging, chargeTimer) {
+      const numCols = 28;
+      const numRows = 22;
+      const marginX = Math.floor(44 * UI_SCALE);
+      const totalW = WIDTH - marginX * 2;
+      const colStep = totalW / numCols;
+      const barW = Math.max(4, Math.floor(colStep - 5));
+      const bottomY = Math.floor(735 * UI_SCALE);
+      const rowStep = 29 * UI_SCALE;
+      const barH = Math.max(4, Math.floor(21 * UI_SCALE));
+
+      const colGreen = [42, 225, 115];
+      const colYellow = [250, 212, 48];
+      const colRed = [248, 52, 65];
+      const colUnlit = [24, 30, 44];
+
+      const baseProgress = isCharging ? Math.min(1.0, chargeTimer / CHARGE_DURATION) : 0.0;
+      const blinkTick = Math.floor(chargeTimer * 18.0);
+
+      for (let c = 0; c < numCols; c++) {
+        const x = Math.floor(marginX + c * colStep + (colStep - barW) * 0.5);
+        let litRows = 0;
+        if (isCharging && baseProgress > 0) {
+          const waveA = Math.sin(chargeTimer * 13.0 + c * 0.62) * 0.065;
+          const waveB = Math.cos(chargeTimer * 21.0 - c * 1.15) * 0.045;
+          const colRatio = Math.max(0.04, Math.min(1.05, baseProgress + waveA + waveB));
+          litRows = Math.max(1, Math.min(numRows, Math.round(colRatio * numRows)));
+        }
+
+        for (let r = 0; r < numRows; r++) {
+          const y = Math.floor(bottomY - (r + 1) * rowStep + (rowStep - barH));
+          if (r >= litRows) {
+            drawRoundedRect(targetCtx, x, y, barW, barH, 3);
+            targetCtx.fillStyle = rgb(colUnlit);
+            targetCtx.fill();
+            continue;
+          }
+
+          const baseCol = r < 9 ? colGreen : r < 16 ? colYellow : colRed;
+          const isTip = r >= litRows - 2;
+          const isClimax = baseProgress >= 0.92 && r >= 16;
+          let drawCol;
+
+          if (isTip) {
+            const flickerOn = (blinkTick + c * 3 + r) % 3 !== 0;
+            drawCol = flickerOn ? lerpColor(baseCol, WHITE, 0.42) : baseCol.map((v) => Math.floor(v * 0.45));
+          } else if (isClimax) {
+            const pulse = 0.72 + 0.28 * Math.sin(chargeTimer * 22.0 + c * 0.5 + r * 0.4);
+            drawCol = baseCol.map((v) => Math.min(255, Math.floor(v * pulse + 35)));
+          } else {
+            const shimmer = 0.88 + 0.12 * Math.sin(chargeTimer * 10.0 + r * 0.7 + c * 0.3);
+            drawCol = baseCol.map((v) => Math.min(255, Math.floor(v * shimmer)));
+          }
+
+          drawRoundedRect(targetCtx, x, y, barW, barH, 3);
+          targetCtx.fillStyle = rgb(drawCol);
+          targetCtx.fill();
+
+          targetCtx.beginPath();
+          targetCtx.moveTo(x + 2, y + 1);
+          targetCtx.lineTo(x + barW - 2, y + 1);
+          targetCtx.strokeStyle = rgb(lerpColor(drawCol, WHITE, 0.35));
+          targetCtx.lineWidth = 1;
+          targetCtx.stroke();
+        }
+      }
+    }
+
+    function drawWheel(targetCtx, wheelAngle, winningIdx = null, pulse = 0.0, drawnHistory = []) {
+      const bezelOuter = Math.floor(22 * UI_SCALE);
+      const bezelRing = Math.floor(16 * UI_SCALE);
+      const bulbRing = Math.floor(9 * UI_SCALE);
+      const hitCounts = {};
+      for (const n of drawnHistory) hitCounts[n] = (hitCounts[n] || 0) + 1;
+
+      targetCtx.beginPath();
+      targetCtx.arc(WHEEL_CX, WHEEL_CY, WHEEL_R + bezelOuter, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb(BEZEL_DARK);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.arc(WHEEL_CX, WHEEL_CY, WHEEL_R + bezelRing, 0, Math.PI * 2);
+      targetCtx.strokeStyle = rgb(BEZEL_GOLD);
+      targetCtx.lineWidth = 3;
+      targetCtx.stroke();
+
+      for (let b = 0; b < 30; b++) {
+        const bDeg = wheelAngle * 0.5 + b * 12;
+        const bx = WHEEL_CX + (WHEEL_R + bulbRing) * Math.cos(degToRad(bDeg));
+        const by = WHEEL_CY + (WHEEL_R + bulbRing) * Math.sin(degToRad(bDeg));
+        const isLit = (b + Math.floor(wheelAngle / 12)) % 2 === 0;
+        targetCtx.beginPath();
+        targetCtx.arc(bx, by, 2, 0, Math.PI * 2);
+        targetCtx.fillStyle = rgb(isLit ? GOLD_GLOW : [165, 130, 50]);
+        targetCtx.fill();
+      }
+
+      for (let i = 0; i < NUM_SLICES; i++) {
+        const startDeg = wheelAngle + i * SLICE_ANGLE;
+        const midDeg = startDeg + SLICE_ANGLE / 2.0;
+        const endDeg = startDeg + SLICE_ANGLE;
+
+        const baseColor = SLICE_COLORS[i % SLICE_COLORS.length];
+        const isAlreadyDrawn = (hitCounts[i + 1] || 0) >= MAX_HITS_PER_SLICE(i + 1) && winningIdx !== i;
+        let color = baseColor;
+
+        if (winningIdx === i) {
+          const glow = Math.floor(38 * (0.5 + 0.5 * Math.sin(pulse)));
+          color = baseColor.map((c) => Math.min(255, c + glow));
+        } else if (isAlreadyDrawn) {
+          color = lerpColor(baseColor, [28, 32, 42], 0.72);
+        }
+
+        targetCtx.beginPath();
+        targetCtx.moveTo(WHEEL_CX, WHEEL_CY);
+        targetCtx.arc(WHEEL_CX, WHEEL_CY, WHEEL_R, degToRad(startDeg), degToRad(endDeg));
+        targetCtx.closePath();
+        targetCtx.fillStyle = rgb(color);
+        targetCtx.fill();
+        targetCtx.strokeStyle = rgb(isAlreadyDrawn ? [130, 138, 155] : WHITE);
+        targetCtx.lineWidth = 2;
+        targetCtx.stroke();
+
+        const textR = WHEEL_R * 0.77;
+        const tx = WHEEL_CX + textR * Math.cos(degToRad(midDeg));
+        const ty = WHEEL_CY + textR * Math.sin(degToRad(midDeg));
+
+        targetCtx.save();
+        targetCtx.translate(tx, ty);
+        targetCtx.rotate(degToRad(midDeg + 90));
+        targetCtx.font = FONT_NUM;
+        targetCtx.textAlign = "center";
+        targetCtx.textBaseline = "middle";
+        targetCtx.fillStyle = rgb(BLACK);
+        targetCtx.fillText(String(i + 1), 2, 2);
+        targetCtx.fillStyle = rgb(isAlreadyDrawn ? [120, 128, 145] : WHITE);
+        targetCtx.fillText(String(i + 1), 0, 0);
+        targetCtx.restore();
+      }
+
+      if (winningIdx !== null) {
+        const startDeg = wheelAngle + winningIdx * SLICE_ANGLE;
+        const endDeg = startDeg + SLICE_ANGLE;
+        targetCtx.beginPath();
+        targetCtx.moveTo(WHEEL_CX, WHEEL_CY);
+        targetCtx.arc(WHEEL_CX, WHEEL_CY, WHEEL_R, degToRad(startDeg), degToRad(endDeg));
+        targetCtx.closePath();
+        targetCtx.strokeStyle = rgb(GOLD_GLOW);
+        targetCtx.lineWidth = 4;
+        targetCtx.stroke();
+      }
+    }
+
+    function drawCenterButton(targetCtx, isHovered, isCharging, isFullCharged, active) {
+      const offsetY = isCharging ? 3 : 0;
+
+      targetCtx.beginPath();
+      targetCtx.arc(WHEEL_CX, WHEEL_CY + 4, BTN_R + 5, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb([20, 20, 28]);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.arc(WHEEL_CX, WHEEL_CY, BTN_R + 4, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb(BEZEL_GOLD);
+      targetCtx.fill();
+
+      let btnCol, label;
+      if (!active && !isCharging) {
+        btnCol = [95, 100, 115];
+        label = "대기";
+      } else if (isCharging) {
+        btnCol = isFullCharged ? BTN_READY : BTN_PRESS;
+        label = isFullCharged ? "발사!" : "장전 중";
+      } else {
+        btnCol = isHovered ? BTN_HOVER : BTN_RED;
+        label = "발사!";
+      }
+
+      targetCtx.beginPath();
+      targetCtx.arc(WHEEL_CX, WHEEL_CY + offsetY, BTN_R, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb(btnCol);
+      targetCtx.fill();
+      targetCtx.strokeStyle = rgb(WHITE);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      targetCtx.font = FONT_BTN;
+      targetCtx.textAlign = "center";
+      targetCtx.textBaseline = "middle";
+      targetCtx.fillStyle = rgb(WHITE);
+      targetCtx.fillText(label, WHEEL_CX, WHEEL_CY + offsetY);
+    }
+
+    function drawTipSparkle(targetCtx, x, y, timeSec, scale = 1.0) {
+      const pulse = 0.65 + 0.35 * Math.sin(timeSec * 9.5);
+      const rayLong = (16.0 + 5.0 * pulse) * scale;
+      const rayShort = (7.5 + 2.5 * pulse) * scale;
+      const coreR = Math.max(2, 3.8 * scale * pulse);
+
+      targetCtx.save();
+      targetCtx.translate(x, y);
+
+      targetCtx.beginPath();
+      targetCtx.arc(0, 0, rayLong * 0.72, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb([255, 240, 165], (65 / 255) * pulse);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.arc(0, 0, rayLong * 0.36, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb([255, 252, 225], (130 / 255) * pulse);
+      targetCtx.fill();
+
+      drawPolygon(targetCtx, [
+        [0, -rayLong],
+        [coreR * 0.75, -coreR * 0.75],
+        [rayLong, 0],
+        [coreR * 0.75, coreR * 0.75],
+        [0, rayLong],
+        [-coreR * 0.75, coreR * 0.75],
+        [-rayLong, 0],
+        [-coreR * 0.75, -coreR * 0.75],
+      ]);
+      targetCtx.fillStyle = rgb([255, 255, 240], (235 / 255) * pulse);
+      targetCtx.fill();
+
+      const diag = rayShort * 0.707;
+      targetCtx.strokeStyle = rgb([255, 235, 145], (190 / 255) * pulse);
+      targetCtx.lineWidth = Math.max(1, 1.6 * scale);
+      targetCtx.beginPath();
+      targetCtx.moveTo(-diag, -diag);
+      targetCtx.lineTo(diag, diag);
+      targetCtx.moveTo(-diag, diag);
+      targetCtx.lineTo(diag, -diag);
+      targetCtx.stroke();
+
+      targetCtx.beginPath();
+      targetCtx.arc(0, 0, coreR, 0, Math.PI * 2);
+      targetCtx.fillStyle = rgb(WHITE, 250 / 255);
+      targetCtx.fill();
+
+      targetCtx.restore();
+    }
+
+    function drawArrow(targetCtx, tipX, tipY, angleDeg, scale = 1.0, timeSec = 0.0) {
+      const rad = degToRad(angleDeg);
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      const px = -uy;
+      const py = ux;
+
+      const thick = scale * 1.45;
+      const shaftLen = 132 * scale;
+      const tailX = tipX + ux * shaftLen;
+      const tailY = tipY + uy * shaftLen;
+
+      const halfShaft = 4.4 * thick;
+      const headLen = 28 * scale;
+      const headW = 12.5 * thick;
+      const hBaseX = tipX + ux * headLen;
+      const hBaseY = tipY + uy * headLen;
+      const neckX = tipX + ux * (headLen - 5.5 * scale);
+      const neckY = tipY + uy * (headLen - 5.5 * scale);
+
+      const shaftPoly = [
+        [neckX + px * halfShaft, neckY + py * halfShaft],
+        [tailX + px * halfShaft, tailY + py * halfShaft],
+        [tailX - px * halfShaft, tailY - py * halfShaft],
+        [neckX - px * halfShaft, neckY - py * halfShaft],
+      ];
+      const headPoly = [
+        [tipX, tipY],
+        [hBaseX + px * headW, hBaseY + py * headW],
+        [neckX, neckY],
+        [hBaseX - px * headW, hBaseY - py * headW],
+      ];
+
+      const featherSets = [];
+      for (const offset of [0, 15 * scale]) {
+        const fBaseX = tailX - ux * offset;
+        const fBaseY = tailY - uy * offset;
+        const fTipX = fBaseX - ux * (23 * scale);
+        const fTipY = fBaseY - uy * (23 * scale);
+
+        const leftWing = [
+          [fBaseX + px * (halfShaft * 0.7), fBaseY + py * (halfShaft * 0.7)],
+          [fBaseX + px * (15.5 * thick) + ux * (6.5 * scale), fBaseY + py * (15.5 * thick) + uy * (6.5 * scale)],
+          [fTipX + px * (12.0 * thick), fTipY + py * (12.0 * thick)],
+          [fTipX + px * (halfShaft * 0.7), fTipY + py * (halfShaft * 0.7)],
+        ];
+        const rightWing = [
+          [fBaseX - px * (halfShaft * 0.7), fBaseY - py * (halfShaft * 0.7)],
+          [fBaseX - px * (15.5 * thick) + ux * (6.5 * scale), fBaseY - py * (15.5 * thick) + uy * (6.5 * scale)],
+          [fTipX - px * (12.0 * thick), fTipY - py * (12.0 * thick)],
+          [fTipX - px * (halfShaft * 0.7), fTipY - py * (halfShaft * 0.7)],
+        ];
+        featherSets.push({ fBaseX, fBaseY, fTipX, fTipY, leftWing, rightWing });
+      }
+
+      // 3중 골드 글로우
+      const pulseGlow = 0.85 + 0.15 * Math.sin(timeSec * 6.0);
+      for (const [expand, alpha] of [[11 * thick, 38 * pulseGlow], [6 * thick, 75 * pulseGlow], [3 * thick, 115 * pulseGlow]]) {
+        const gCol = rgb([255, 224, 110], alpha / 255);
+        targetCtx.strokeStyle = gCol;
+        targetCtx.fillStyle = gCol;
+        targetCtx.lineWidth = Math.max(2, expand * 2);
+        targetCtx.lineJoin = "round";
+        for (const poly of [shaftPoly, headPoly]) {
+          drawPolygon(targetCtx, poly);
+          targetCtx.fill();
+          targetCtx.stroke();
+        }
+        for (const fs of featherSets) {
+          for (const wing of [fs.leftWing, fs.rightWing]) {
+            drawPolygon(targetCtx, wing);
+            targetCtx.fill();
+            targetCtx.stroke();
+          }
+        }
+      }
+
+      const outlineW = Math.max(2, 2.4 * scale);
+      for (const fs of featherSets) {
+        const sides = [[1, fs.leftWing], [-1, fs.rightWing]];
+        for (const [sideSign, wing] of sides) {
+          drawPolygon(targetCtx, wing);
+          targetCtx.fillStyle = rgb([242, 184, 52]);
+          targetCtx.fill();
+
+          drawPolygon(targetCtx, [
+            [fs.fBaseX + px * (halfShaft * 0.7 * sideSign), fs.fBaseY + py * (halfShaft * 0.7 * sideSign)],
+            [fs.fBaseX + px * (10.5 * thick * sideSign) + ux * (4.0 * scale), fs.fBaseY + py * (10.5 * thick * sideSign) + uy * (4.0 * scale)],
+            [fs.fTipX + px * (8.0 * thick * sideSign), fs.fTipY + py * (8.0 * thick * sideSign)],
+            [fs.fTipX + px * (halfShaft * 0.7 * sideSign), fs.fTipY + py * (halfShaft * 0.7 * sideSign)],
+          ]);
+          targetCtx.fillStyle = rgb([255, 224, 112]);
+          targetCtx.fill();
+
+          targetCtx.strokeStyle = rgb([175, 118, 22]);
+          targetCtx.lineWidth = Math.max(1, 1.6 * scale);
+          for (const ribT of [0.28, 0.54, 0.78]) {
+            const rx0 = fs.fBaseX + (fs.fTipX - fs.fBaseX) * ribT + px * (halfShaft * 0.8 * sideSign);
+            const ry0 = fs.fBaseY + (fs.fTipY - fs.fBaseY) * ribT + py * (halfShaft * 0.8 * sideSign);
+            const rx1 = rx0 + px * (11.2 * thick * sideSign) + ux * (4.2 * scale);
+            const ry1 = ry0 + py * (11.2 * thick * sideSign) + uy * (4.2 * scale);
+            targetCtx.beginPath();
+            targetCtx.moveTo(rx0, ry0);
+            targetCtx.lineTo(rx1, ry1);
+            targetCtx.stroke();
+          }
+
+          drawPolygon(targetCtx, wing);
+          targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+          targetCtx.lineWidth = outlineW;
+          targetCtx.stroke();
+        }
+      }
+
+      drawPolygon(targetCtx, shaftPoly);
+      targetCtx.fillStyle = rgb([242, 224, 182]);
+      targetCtx.fill();
+
+      drawPolygon(targetCtx, [
+        [neckX + px * halfShaft, neckY + py * halfShaft],
+        [tailX + px * halfShaft, tailY + py * halfShaft],
+        [tailX + px * (halfShaft * 0.15), tailY + py * (halfShaft * 0.15)],
+        [neckX + px * (halfShaft * 0.15), neckY + py * (halfShaft * 0.15)],
+      ]);
+      targetCtx.fillStyle = rgb([255, 248, 226]);
+      targetCtx.fill();
+
+      drawPolygon(targetCtx, shaftPoly);
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = outlineW;
+      targetCtx.stroke();
+
+      const ringLen = 7.0 * scale;
+      const ringW = halfShaft * 1.28;
+      const rBackX = neckX + ux * ringLen;
+      const rBackY = neckY + uy * ringLen;
+      drawPolygon(targetCtx, [
+        [neckX + px * ringW, neckY + py * ringW],
+        [rBackX + px * ringW, rBackY + py * ringW],
+        [rBackX - px * ringW, rBackY - py * ringW],
+        [neckX - px * ringW, neckY - py * ringW],
+      ]);
+      targetCtx.fillStyle = rgb([245, 195, 65]);
+      targetCtx.fill();
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = Math.max(2, 2.0 * scale);
+      targetCtx.stroke();
+
+      drawPolygon(targetCtx, headPoly);
+      targetCtx.fillStyle = rgb([215, 226, 242]);
+      targetCtx.fill();
+
+      drawPolygon(targetCtx, [
+        [tipX, tipY],
+        [hBaseX + px * headW, hBaseY + py * headW],
+        [neckX, neckY],
+      ]);
+      targetCtx.fillStyle = rgb([250, 253, 255]);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(tipX, tipY);
+      targetCtx.lineTo(neckX, neckY);
+      targetCtx.strokeStyle = rgb([145, 162, 188]);
+      targetCtx.lineWidth = Math.max(1, 1.6 * scale);
+      targetCtx.stroke();
+
+      drawPolygon(targetCtx, headPoly);
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = Math.max(2, 2.6 * scale);
+      targetCtx.stroke();
+
+      drawTipSparkle(targetCtx, tipX, tipY, timeSec, scale);
+    }
+
+    function drawCloseupArrow(targetCtx, tipX, centerY, scale = 1.0, tailWobble = 0.0, timeSec = 0.0) {
+      const thick = scale * 1.45;
+      const shaftLen = 245 * scale;
+      const shaftH = Math.max(6, Math.floor(14 * thick));
+      const headLen = 72 * scale;
+      const headHalfH = 26 * thick;
+
+      const tailX = tipX - shaftLen - headLen * 0.65;
+      const tailY = centerY + tailWobble;
+      const neckX = tipX - headLen * 0.72;
+
+      const fLen = 70 * scale;
+      const fH = 27 * thick;
+
+      const featherPolys = [-1, 1].map((side) => ({
+        side,
+        poly: [
+          [tailX + 8 * scale, tailY + side * (shaftH * 0.42)],
+          [tailX - 10 * scale, tailY + side * fH],
+          [tailX + fLen * 0.72, tailY + side * fH],
+          [tailX + fLen, tailY + side * (shaftH * 0.42)],
+        ],
+      }));
+
+      const shaftPoly = [
+        [tailX, tailY - shaftH * 0.5],
+        [neckX, centerY - shaftH * 0.5],
+        [neckX, centerY + shaftH * 0.5],
+        [tailX, tailY + shaftH * 0.5],
+      ];
+      const headBaseX = tipX - headLen;
+      const headPoly = [
+        [tipX, centerY],
+        [headBaseX, centerY - headHalfH],
+        [neckX, centerY],
+        [headBaseX, centerY + headHalfH],
+      ];
+
+      for (const [expand, alpha] of [[14 * thick, 36], [8 * thick, 70], [4 * thick, 110]]) {
+        const gCol = rgb([255, 224, 110], alpha / 255);
+        targetCtx.fillStyle = gCol;
+        targetCtx.strokeStyle = gCol;
+        targetCtx.lineWidth = Math.max(2, expand * 2);
+        targetCtx.lineJoin = "round";
+        for (const fp of featherPolys) {
+          drawPolygon(targetCtx, fp.poly);
+          targetCtx.fill();
+          targetCtx.stroke();
+        }
+        for (const poly of [shaftPoly, headPoly]) {
+          drawPolygon(targetCtx, poly);
+          targetCtx.fill();
+          targetCtx.stroke();
+        }
+      }
+
+      const outlineW = Math.max(2, 3 * scale);
+      for (const { side, poly } of featherPolys) {
+        drawPolygon(targetCtx, poly);
+        targetCtx.fillStyle = rgb([242, 184, 52]);
+        targetCtx.fill();
+
+        drawPolygon(targetCtx, [
+          [tailX + 10 * scale, tailY + side * (shaftH * 0.42)],
+          [tailX - 3 * scale, tailY + side * (fH * 0.72)],
+          [tailX + fLen * 0.68, tailY + side * (fH * 0.72)],
+          [tailX + fLen * 0.92, tailY + side * (shaftH * 0.42)],
+        ]);
+        targetCtx.fillStyle = rgb([255, 224, 112]);
+        targetCtx.fill();
+
+        targetCtx.strokeStyle = rgb([175, 118, 22]);
+        targetCtx.lineWidth = Math.max(1, 2.5 * scale);
+        for (let ribI = 0; ribI < 4; ribI++) {
+          const rx0 = tailX + (12 + ribI * 13) * scale;
+          const ry0 = tailY + side * (shaftH * 0.48);
+          const rx1 = rx0 - 11 * scale;
+          const ry1 = tailY + side * (fH * 0.92);
+          targetCtx.beginPath();
+          targetCtx.moveTo(rx0, ry0);
+          targetCtx.lineTo(rx1, ry1);
+          targetCtx.stroke();
+        }
+
+        drawPolygon(targetCtx, poly);
+        targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+        targetCtx.lineWidth = outlineW;
+        targetCtx.stroke();
+      }
+
+      drawPolygon(targetCtx, shaftPoly);
+      targetCtx.fillStyle = rgb([238, 218, 175]);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(tailX + 4, tailY - shaftH * 0.25);
+      targetCtx.lineTo(neckX, centerY - shaftH * 0.25);
+      targetCtx.strokeStyle = rgb([255, 248, 228]);
+      targetCtx.lineWidth = Math.max(2, 4 * scale);
+      targetCtx.stroke();
+
+      drawPolygon(targetCtx, shaftPoly);
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = outlineW;
+      targetCtx.stroke();
+
+      const ringW = 14 * scale;
+      drawRoundedRect(targetCtx, neckX - ringW, centerY - shaftH * 0.62, ringW, shaftH * 1.24, 2);
+      targetCtx.fillStyle = rgb([245, 195, 65]);
+      targetCtx.fill();
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      drawPolygon(targetCtx, headPoly);
+      targetCtx.fillStyle = rgb([225, 234, 248]);
+      targetCtx.fill();
+
+      drawPolygon(targetCtx, [
+        [tipX, centerY],
+        [headBaseX, centerY - headHalfH],
+        [neckX, centerY],
+      ]);
+      targetCtx.fillStyle = rgb(WHITE);
+      targetCtx.fill();
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(tipX, centerY);
+      targetCtx.lineTo(neckX, centerY);
+      targetCtx.strokeStyle = rgb([140, 158, 185]);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      drawPolygon(targetCtx, headPoly);
+      targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
+      targetCtx.lineWidth = outlineW;
+      targetCtx.stroke();
+
+      drawTipSparkle(targetCtx, tipX, centerY, timeSec, scale * 1.25);
+    }
+
+    function drawSideWheelRim(targetCtx, rimX, boxH, wheelAngle) {
+      const rimW = Math.floor(110 * UI_SCALE);
+      targetCtx.fillStyle = rgb([38, 45, 66]);
+      targetCtx.fillRect(rimX, -8, rimW + 24, boxH + 16);
+
+      const bandH = Math.max(16, Math.floor(44 * UI_SCALE));
+      const scrollOffset = mod(wheelAngle * 3.8 * UI_SCALE, bandH * NUM_SLICES);
+      const numBands = Math.floor(boxH / bandH) + 4;
+      const bandW = Math.max(14, Math.floor(34 * UI_SCALE));
+      const bandOffsetX = Math.floor(14 * UI_SCALE);
+
+      for (let b = -2; b < numBands; b++) {
+        const yTop = b * bandH + (scrollOffset % bandH) - bandH;
+        const colorIdx = mod(b - Math.floor(scrollOffset / bandH), NUM_SLICES);
+        drawRoundedRect(targetCtx, rimX + bandOffsetX, yTop, bandW, bandH - 2, 3);
+        targetCtx.fillStyle = rgb(SLICE_COLORS[colorIdx]);
+        targetCtx.fill();
+        targetCtx.strokeStyle = rgb(WHITE);
+        targetCtx.lineWidth = 1;
+        targetCtx.stroke();
+      }
+
+      const edgeW = Math.max(8, Math.floor(15 * UI_SCALE));
+      targetCtx.fillStyle = rgb(BEZEL_GOLD);
+      targetCtx.fillRect(rimX, -8, edgeW, boxH + 16);
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(rimX + 2, 0);
+      targetCtx.lineTo(rimX + 2, boxH);
+      targetCtx.strokeStyle = rgb(WHITE);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(rimX, 0);
+      targetCtx.lineTo(rimX, boxH);
+      targetCtx.strokeStyle = rgb([130, 95, 25]);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+    }
+
+    function drawAimGuide(targetCtx) {
+      const tx = WHEEL_CX;
+      const ty = WHEEL_CY + IMPACT_R;
+      const r = Math.max(7, Math.floor(13 * UI_SCALE));
+      const arm = Math.max(10, Math.floor(18 * UI_SCALE));
+
+      targetCtx.beginPath();
+      targetCtx.arc(tx, ty, r, 0, Math.PI * 2);
+      targetCtx.strokeStyle = rgb(WHITE);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      targetCtx.beginPath();
+      targetCtx.moveTo(tx - arm, ty);
+      targetCtx.lineTo(tx + arm, ty);
+      targetCtx.moveTo(tx, ty - arm);
+      targetCtx.lineTo(tx, ty + arm);
+      targetCtx.strokeStyle = rgb([255, 90, 90]);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+    }
+
+    function drawSpotlightOverlay(targetCtx, spotX, spotY, isLocked, lockElapsed) {
+      const pulse = isLocked ? 1.0 - 0.05 * Math.sin(Math.min(1.0, lockElapsed / 0.22) * Math.PI) : 1.0;
+      const brushR = Math.floor(SPOTLIGHT_RADIUS * pulse);
+      const innerR = Math.max(0, brushR - SPOTLIGHT_FEATHER);
+
+      sCtx.clearRect(0, 0, WIDTH, HEIGHT);
+      sCtx.globalCompositeOperation = "source-over";
+      sCtx.fillStyle = `rgba(5, 7, 13, ${SPOTLIGHT_DARK_ALPHA})`;
+      sCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      // destination-out 으로 부드러운 원형 스포트라이트 구멍 뚫기
+      sCtx.globalCompositeOperation = "destination-out";
+      const grad = sCtx.createRadialGradient(spotX, spotY, innerR, spotX, spotY, brushR);
+      grad.addColorStop(0, "rgba(0,0,0,1)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      sCtx.fillStyle = grad;
+      sCtx.beginPath();
+      sCtx.arc(spotX, spotY, brushR, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.globalCompositeOperation = "source-over";
+
+      targetCtx.drawImage(spotlightCanvas, 0, 0);
+
+      const ringInset = Math.floor(24 * UI_SCALE);
+      targetCtx.beginPath();
+      targetCtx.arc(spotX, spotY, brushR - ringInset, 0, Math.PI * 2);
+      targetCtx.strokeStyle = isLocked ? rgb([255, 232, 130], 125 / 255) : rgb([255, 245, 200], 68 / 255);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+
+      if (isLocked && lockElapsed < 0.35) {
+        const ringT = lockElapsed / 0.35;
+        const expandR = brushR - ringInset + 32 * UI_SCALE * ringT;
+        targetCtx.beginPath();
+        targetCtx.arc(spotX, spotY, expandR, 0, Math.PI * 2);
+        targetCtx.strokeStyle = rgb([255, 225, 100], ((165 * (1.0 - ringT)) / 255));
+        targetCtx.lineWidth = 2;
+        targetCtx.stroke();
+      }
+    }
+
+    function drawZoomInspector(targetCtx, wheelAngle, arrowRelAngle, winningIdx, pulseT, globalTime, drawnHistory) {
+      targetCtx.fillStyle = rgb([8, 10, 18], 185 / 255);
+      targetCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      const hitCounts = {};
+      for (const n of drawnHistory) hitCounts[n] = (hitCounts[n] || 0) + 1;
+      const lensCx = LENS_SIZE / 2;
+      const lensCy = LENS_SIZE / 2;
+      const zoom = 4.5;
+
+      const stuckScreenAngle = mod(wheelAngle + arrowRelAngle, 360.0);
+      const rad = degToRad(stuckScreenAngle);
+      const tipX = WHEEL_CX + IMPACT_R * Math.cos(rad);
+      const tipY = WHEEL_CY + IMPACT_R * Math.sin(rad);
+
+      const zWheelCx = lensCx + (WHEEL_CX - tipX) * zoom;
+      const zWheelCy = lensCy + (WHEEL_CY - tipY) * zoom;
+      const zWheelR = WHEEL_R * zoom;
+
+      lCtx.fillStyle = rgb(BG_COLOR);
+      lCtx.fillRect(0, 0, LENS_SIZE, LENS_SIZE);
+
+      for (let i = 0; i < NUM_SLICES; i++) {
+        const startDeg = wheelAngle + i * SLICE_ANGLE;
+        const midDeg = startDeg + SLICE_ANGLE / 2.0;
+        const endDeg = startDeg + SLICE_ANGLE;
+
+        const baseColor = SLICE_COLORS[i % SLICE_COLORS.length];
+        const isAlreadyDrawn = (hitCounts[i + 1] || 0) >= MAX_HITS_PER_SLICE(i + 1) && winningIdx !== i;
+        let color = baseColor;
+        if (winningIdx === i) {
+          const glow = Math.floor(32 * (0.5 + 0.5 * Math.sin(pulseT * 6.5)));
+          color = baseColor.map((c) => Math.min(255, c + glow));
+        } else if (isAlreadyDrawn) {
+          color = lerpColor(baseColor, [28, 32, 42], 0.72);
+        }
+
+        lCtx.beginPath();
+        lCtx.moveTo(zWheelCx, zWheelCy);
+        lCtx.arc(zWheelCx, zWheelCy, zWheelR, degToRad(startDeg), degToRad(endDeg));
+        lCtx.closePath();
+        lCtx.fillStyle = rgb(color);
+        lCtx.fill();
+        lCtx.strokeStyle = rgb(isAlreadyDrawn ? [130, 138, 155] : WHITE);
+        lCtx.lineWidth = 4;
+        lCtx.stroke();
+
+        const textR = zWheelR * 0.77;
+        const tx = zWheelCx + textR * Math.cos(degToRad(midDeg));
+        const ty = zWheelCy + textR * Math.sin(degToRad(midDeg));
+        if (tx >= -120 && tx <= LENS_SIZE + 120 && ty >= -120 && ty <= LENS_SIZE + 120) {
+          lCtx.save();
+          lCtx.translate(tx, ty);
+          lCtx.rotate(degToRad(midDeg + 90));
+          lCtx.font = FONT_ZOOM_NUM;
+          lCtx.textAlign = "center";
+          lCtx.textBaseline = "middle";
+          lCtx.fillStyle = rgb(BLACK);
+          lCtx.fillText(String(i + 1), 2, 2);
+          lCtx.fillStyle = rgb(isAlreadyDrawn ? [120, 128, 145] : WHITE);
+          lCtx.fillText(String(i + 1), 0, 0);
+          lCtx.restore();
+        }
+      }
+
+      if (winningIdx !== null) {
+        const startDeg = wheelAngle + winningIdx * SLICE_ANGLE;
+        lCtx.beginPath();
+        lCtx.moveTo(zWheelCx, zWheelCy);
+        lCtx.arc(zWheelCx, zWheelCy, zWheelR, degToRad(startDeg), degToRad(startDeg + SLICE_ANGLE));
+        lCtx.closePath();
+        lCtx.strokeStyle = rgb(GOLD_GLOW);
+        lCtx.lineWidth = 5;
+        lCtx.stroke();
+      }
+
+      drawArrow(lCtx, lensCx, lensCy, stuckScreenAngle, zoom * UI_SCALE, globalTime);
+
+      const ringR = (24 + 4 * Math.sin(pulseT * 8.0)) * UI_SCALE;
+      lCtx.beginPath();
+      lCtx.arc(lensCx, lensCy, ringR, 0, Math.PI * 2);
+      lCtx.strokeStyle = rgb(GOLD_GLOW);
+      lCtx.lineWidth = 2;
+      lCtx.stroke();
+
+      lCtx.beginPath();
+      lCtx.arc(lensCx, lensCy, 4, 0, Math.PI * 2);
+      lCtx.fillStyle = rgb([255, 70, 80]);
+      lCtx.fill();
+
+      const boxX = Math.floor((WIDTH - LENS_SIZE) / 2);
+      const boxY = Math.floor(205 * UI_SCALE);
+      const pad = Math.floor(6 * UI_SCALE);
+      const modalRect = { x: boxX - pad, y: boxY - pad, w: LENS_SIZE + pad * 2, h: LENS_SIZE + pad * 2 };
+
+      drawRoundedRect(targetCtx, modalRect.x + 4, modalRect.y + 6, modalRect.w, modalRect.h, 12);
+      targetCtx.fillStyle = rgb([8, 10, 16]);
+      targetCtx.fill();
+
+      drawRoundedRect(targetCtx, modalRect.x, modalRect.y, modalRect.w, modalRect.h, 12);
+      targetCtx.fillStyle = rgb([24, 30, 48]);
+      targetCtx.fill();
+
+      targetCtx.drawImage(lensCanvas, boxX, boxY);
+      targetCtx.strokeStyle = rgb(GOLD_GLOW);
+      targetCtx.lineWidth = 3;
+      targetCtx.strokeRect(boxX, boxY, LENS_SIZE, LENS_SIZE);
+
+      // 상단 배지
+      const badgeW = Math.floor(250 * UI_SCALE);
+      const badgeH = Math.floor(36 * UI_SCALE);
+      const badgeX = WIDTH / 2 - badgeW / 2;
+      const badgeY = boxY - badgeH / 2 - 2;
+      drawRoundedRect(targetCtx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
+      targetCtx.fillStyle = rgb([215, 48, 62]);
+      targetCtx.fill();
+      targetCtx.strokeStyle = rgb(GOLD_GLOW);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+      targetCtx.font = FONT_ZOOM_BADGE;
+      targetCtx.textAlign = "center";
+      targetCtx.textBaseline = "middle";
+      targetCtx.fillStyle = rgb(WHITE);
+      targetCtx.fillText("VAR 정밀 판독 (4.5x)", WIDTH / 2, badgeY + badgeH / 2);
+
+      // 하단 정보 배지
+      const infoW = Math.floor(350 * UI_SCALE);
+      const infoH = Math.floor(38 * UI_SCALE);
+      const infoX = WIDTH / 2 - infoW / 2;
+      const infoY = boxY + LENS_SIZE - infoH / 2 + 2;
+      drawRoundedRect(targetCtx, infoX, infoY, infoW, infoH, infoH / 2);
+      targetCtx.fillStyle = rgb([20, 26, 42]);
+      targetCtx.fill();
+      targetCtx.strokeStyle = rgb(GOLD_GLOW);
+      targetCtx.lineWidth = 2;
+      targetCtx.stroke();
+      targetCtx.fillStyle = rgb(GOLD_GLOW);
+      targetCtx.fillText(`화살촉 끝점 → [ ${winningIdx + 1}번 ] 영역 적중!`, WIDTH / 2, infoY + infoH / 2);
+
+      return modalRect;
+    }
+
+    // =========================================================
+    // 5. 메인 상태 및 게임 루프
+    // =========================================================
+    let state = STATE_SPINNING;
+    let globalTime = 0.0;
+    let wheelAngle = rand(0, 360);
+    let wheelSpeed = 9.5;
+
+    let chargeTimer = 0.0;
+    let holdSource = null;
+    let cutinTimer = 0.0;
+    let cutinImpacted = false;
+    let cutinShake = 0;
+    let cutinSparks = [];
+
+    const speedStreaks = [];
+    for (let i = 0; i < 11; i++) speedStreaks.push(new SpeedStreak(CUTIN_W, CUTIN_H, false));
+    for (let i = 0; i < 14; i++) speedStreaks.push(new SpeedStreak(CUTIN_W, CUTIN_H, true));
+
+    let decelTimer = 0.0;
+    let spotlightTimer = 0.0;
+    let spotlightDuration = 1.4;
+    const spotlightLockRatio = 0.72;
+    let spotlightWaypoints = [];
+    let spotlightPos = [WHEEL_CX, WHEEL_CY - Math.floor(180 * UI_SCALE)];
+    let spotlightLocked = false;
+    let pendingWinningIdx = null;
+
+    let alignStartAngle = 0.0;
+    let alignTargetAngle = 0.0;
+    let alignDiff = 0.0;
+
+    let resultTimer = 0.0;
+    let fireworkQueue = [];
+    let decelFriction = 0.962;
+    let particles = [];
+    let winningIdx = null;
+    let arrowRelAngle = 0.0;
+    let history = [];
+    let zoomActive = false;
+    let zoomModalRect = { x: 0, y: 0, w: 0, h: 0 };
+
+    const topTitleY = Math.floor(54 * UI_SCALE);
+    const arrowIdleY = HEIGHT - Math.floor(150 * UI_SCALE);
+    const resetW = Math.floor(250 * UI_SCALE);
+    const resetH = Math.floor(46 * UI_SCALE);
+    const resetRect = { x: Math.floor(WIDTH / 2 - resetW / 2), y: HEIGHT - Math.floor(64 * UI_SCALE), w: resetW, h: resetH };
+
+    const zoomW = Math.floor(122 * UI_SCALE);
+    const zoomH = Math.floor(44 * UI_SCALE);
+    const zoomBtnRect = { x: WIDTH - zoomW - Math.floor(18 * UI_SCALE), y: Math.floor(18 * UI_SCALE), w: zoomW, h: zoomH };
+
+    let pointerPos = { x: -100, y: -100 };
+
+    function getCanvasCoords(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((clientX - rect.left) / rect.width) * WIDTH,
+        y: ((clientY - rect.top) / rect.height) * HEIGHT,
+      };
+    }
+
+    function startCharge(source) {
+      if (state === STATE_SPINNING) {
+        state = STATE_CHARGING;
+        chargeTimer = 0.0;
+        holdSource = source;
+      }
+    }
+
+    function releaseCharge() {
+      if (state !== STATE_CHARGING) return;
+      state = STATE_CUTIN_FLIGHT;
+      cutinTimer = 0.0;
+      cutinImpacted = false;
+      cutinShake = 0;
+      cutinSparks = [];
+      for (const st of speedStreaks) st.reset(true);
+      chargeTimer = 0.0;
+      holdSource = null;
+    }
+
+    function toggleZoom() {
+      if (state !== STATE_RESULT) return;
+      zoomActive = !zoomActive;
+      if (zoomActive && resultTimer < ALIGN_DURATION) {
+        resultTimer = ALIGN_DURATION;
+        wheelAngle = alignTargetAngle;
+      }
+    }
+
+    function triggerReset() {
+      if (history.length >= TOTAL_GIFTS) {
+        history = [];
+      }
+      state = STATE_SPINNING;
+      wheelSpeed = rand(8.8, 10.5);
+      winningIdx = null;
+      pendingWinningIdx = null;
+      spotlightLocked = false;
+      zoomActive = false;
+      resultTimer = 0.0;
+      fireworkQueue = [];
+      particles = [];
+    }
+
+    // 마우스 + 터치 통합 Pointer 이벤트 (LG 스탠바이미 터치스크린 최적화)
+    canvas.addEventListener("pointermove", (e) => {
+      pointerPos = getCanvasCoords(e.clientX, e.clientY);
+      const dist = Math.hypot(pointerPos.x - WHEEL_CX, pointerPos.y - WHEEL_CY);
+      const overCenter = state === STATE_SPINNING && dist <= BTN_R;
+      const overResultBtn = state === STATE_RESULT && (inRect(pointerPos.x, pointerPos.y, zoomBtnRect) || inRect(pointerPos.x, pointerPos.y, resetRect));
+      canvas.style.cursor = overCenter || overResultBtn ? "pointer" : "default";
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      if (canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      const pos = getCanvasCoords(e.clientX, e.clientY);
+      pointerPos = pos;
+      const dist = Math.hypot(pos.x - WHEEL_CX, pos.y - WHEEL_CY);
+
+      if (state === STATE_SPINNING && dist <= BTN_R) {
+        startCharge("pointer");
+      } else if (state === STATE_RESULT) {
+        if (inRect(pos.x, pos.y, zoomBtnRect)) {
+          toggleZoom();
+        } else if (inRect(pos.x, pos.y, resetRect)) {
+          triggerReset();
+        } else if (zoomActive && !inRect(pos.x, pos.y, zoomModalRect)) {
+          zoomActive = false;
+        }
+      }
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (state === STATE_CHARGING && holdSource === "pointer") {
+        releaseCharge();
+      }
+    });
+    window.addEventListener("pointercancel", () => {
+      if (state === STATE_CHARGING && holdSource === "pointer") {
+        releaseCharge();
+      }
+    });
+
+    // 키보드 이벤트 (PC/리모컨 키보드 호환)
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (state === STATE_SPINNING) startCharge("key");
+        else if (state === STATE_RESULT) triggerReset();
+      } else if ((e.key === "r" || e.key === "R") && state === STATE_RESULT) {
+        triggerReset();
+      } else if ((e.key === "z" || e.key === "Z") && state === STATE_RESULT) {
+        toggleZoom();
+      } else if (e.key === "Escape" && zoomActive) {
+        zoomActive = false;
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && state === STATE_CHARGING && holdSource === "key") {
+        releaseCharge();
+      }
+    });
+
+    // =========================================================
+    // 6. 업데이트 및 렌더링 루프
+    // =========================================================
+    let lastTimestamp = 0;
+
+    function update(dt) {
+      globalTime += dt;
+      // 원본 60fps 기준 회전 속도 보정
+      const frameScale = dt * 60;
+
+      if (state === STATE_SPINNING) {
+        wheelAngle = mod(wheelAngle + wheelSpeed * frameScale, 360);
+      } else if (state === STATE_CHARGING) {
+        wheelAngle = mod(wheelAngle + wheelSpeed * frameScale, 360);
+        chargeTimer += dt;
+
+        if (Math.random() < 0.22 * frameScale) {
+          const sx = WIDTH / 2 + rand(-125, 125);
+          const sy = topTitleY + rand(-16, 16);
+          particles.push(new SparkParticle(sx, sy, rand(-0.3, 0.3), rand(-0.6, -0.1), getCyclingColor(chargeTimer, 4.0), 0.55, 3));
+        }
+      } else if (state === STATE_CUTIN_FLIGHT) {
+        wheelAngle = mod(wheelAngle + wheelSpeed * frameScale, 360);
+        cutinTimer += dt;
+
+        const streakSpeedScale = cutinTimer < CUTIN_IMPACT_TIME ? 1.0 : 0.08;
+        for (const st of speedStreaks) st.update(dt, streakSpeedScale);
+
+        if (cutinTimer >= CUTIN_IMPACT_TIME && !cutinImpacted) {
+          cutinImpacted = true;
+          cutinShake = 12;
+          const impactX = CUTIN_W - Math.floor(102 * UI_SCALE);
+          const impactY = CUTIN_H / 2;
+          for (let i = 0; i < 28; i++) {
+            const ang = rand(Math.PI * 0.55, Math.PI * 1.45);
+            const spd = rand(3.0, 9.5);
+            cutinSparks.push(
+              new SparkParticle(
+                impactX,
+                impactY,
+                Math.cos(ang) * spd,
+                Math.sin(ang) * spd,
+                choice([GOLD_GLOW, WHITE, [255, 110, 90]]),
+                rand(0.25, 0.45),
+                randInt(3, 6),
+                0.12
+              )
+            );
+          }
+        }
+
+        for (const sp of cutinSparks) sp.update(dt);
+        cutinSparks = cutinSparks.filter((sp) => sp.life > 0);
+        if (cutinShake > 0) cutinShake = Math.max(0, cutinShake - frameScale);
+
+        if (cutinTimer >= CUTIN_DURATION) {
+          state = STATE_DECELERATING;
+          decelTimer = 0.0;
+
+          const hitCounts = {};
+          for (const n of history) hitCounts[n] = (hitCounts[n] || 0) + 1;
+
+          const rawRelAngle = mod(90.0 - wheelAngle, 360.0);
+          const rawIdx = Math.floor(rawRelAngle / SLICE_ANGLE) % NUM_SLICES;
+          let available = [];
+          for (let i = 0; i < NUM_SLICES; i++) {
+            if ((hitCounts[i + 1] || 0) < MAX_HITS_PER_SLICE(i + 1)) available.push(i);
+          }
+          if (!available.length) {
+            history = [];
+            available = Array.from({ length: NUM_SLICES }, (_, i) => i);
+          }
+
+          if (available.includes(rawIdx)) {
+            arrowRelAngle = rawRelAngle;
+          } else {
+            const targetIdx = choice(available);
+            arrowRelAngle = (targetIdx + rand(0.22, 0.78)) * SLICE_ANGLE;
+          }
+          decelFriction = rand(0.958, 0.968);
+        }
+      } else if (state === STATE_DECELERATING) {
+        decelTimer += dt;
+        wheelAngle = mod(wheelAngle + wheelSpeed * frameScale, 360);
+        wheelSpeed *= Math.pow(decelFriction, frameScale);
+
+        const currentArrowAngle = mod(wheelAngle + arrowRelAngle, 360);
+        const decoyAngle = currentArrowAngle + 180.0 + Math.sin(decelTimer * 6.5) * 28.0;
+        const spotR = WHEEL_R * 0.68;
+        spotlightPos = [
+          WHEEL_CX + spotR * Math.cos(degToRad(decoyAngle)),
+          WHEEL_CY + spotR * Math.sin(degToRad(decoyAngle)),
+        ];
+
+        if (wheelSpeed < 0.16) {
+          wheelSpeed = 0.0;
+          state = STATE_SPOTLIGHT;
+          spotlightTimer = 0.0;
+          spotlightDuration = rand(1.25, 1.55);
+          spotlightLocked = false;
+          pendingWinningIdx = Math.floor(arrowRelAngle / SLICE_ANGLE) % NUM_SLICES;
+
+          const stuckScreenAngle = mod(wheelAngle + arrowRelAngle, 360);
+          spotlightWaypoints = buildSpotlightWaypoints(spotlightPos, stuckScreenAngle);
+        }
+      } else if (state === STATE_SPOTLIGHT) {
+        spotlightTimer += dt;
+        const progress = Math.min(1.0, spotlightTimer / spotlightDuration);
+
+        if (progress < spotlightLockRatio) {
+          const numSegs = spotlightWaypoints.length - 1;
+          const u = (progress / spotlightLockRatio) * numSegs;
+          const seg = Math.min(numSegs - 1, Math.floor(u));
+          const localT = u - seg;
+          const ease = localT * localT * (3.0 - 2.0 * localT);
+          const p0 = spotlightWaypoints[seg];
+          const p1 = spotlightWaypoints[seg + 1];
+          spotlightPos = [p0[0] + (p1[0] - p0[0]) * ease, p0[1] + (p1[1] - p0[1]) * ease];
+        } else {
+          spotlightPos = spotlightWaypoints[spotlightWaypoints.length - 1];
+          spotlightLocked = true;
+        }
+
+        if (spotlightTimer >= spotlightDuration) {
+          state = STATE_RESULT;
+          resultTimer = 0.0;
+          winningIdx = pendingWinningIdx;
+          history.push(winningIdx + 1);
+
+          alignStartAngle = wheelAngle;
+          const sliceCenterRel = (winningIdx + 0.5) * SLICE_ANGLE;
+          alignTargetAngle = mod(270.0 - sliceCenterRel, 360.0);
+          alignDiff = mod(alignTargetAngle - alignStartAngle + 180.0, 360.0) - 180.0;
+
+          fireworkQueue = [
+            [0.05, Math.floor(175 * UI_SCALE), Math.floor(185 * UI_SCALE), [255, 215, 95]],
+            [0.28, WIDTH - Math.floor(175 * UI_SCALE), Math.floor(195 * UI_SCALE), [115, 215, 255]],
+            [0.55, WIDTH / 2, Math.floor(130 * UI_SCALE), [255, 140, 155]],
+          ];
+        }
+      } else if (state === STATE_RESULT) {
+        resultTimer += dt;
+        if (resultTimer < ALIGN_DURATION) {
+          const t = resultTimer / ALIGN_DURATION;
+          const ease = 1.0 - Math.pow(1.0 - t, 3);
+          wheelAngle = mod(alignStartAngle + alignDiff * ease, 360.0);
+        } else {
+          wheelAngle = alignTargetAngle;
+        }
+
+        const remainingFw = [];
+        for (const fw of fireworkQueue) {
+          if (resultTimer >= fw[0]) spawnFirework(particles, fw[1], fw[2], fw[3]);
+          else remainingFw.push(fw);
+        }
+        fireworkQueue = remainingFw;
+      }
+
+      for (const p of particles) p.update(dt);
+      particles = particles.filter((p) => p.life > 0);
+    }
+
+    function render() {
+      ctx.fillStyle = rgb(BG_COLOR);
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      // 0. LED 이퀄라이저
+      drawBackgroundEqualizer(ctx, state === STATE_CHARGING, chargeTimer);
+
+      // 0-1. 우측 하단 로고
+      if (logoLoaded && logoImg) {
+        const scaleRatio = Math.min(LOGO_MAX_SIZE / logoImg.width, LOGO_MAX_SIZE / logoImg.height);
+        const lw = Math.max(1, Math.floor(logoImg.width * scaleRatio));
+        const lh = Math.max(1, Math.floor(logoImg.height * scaleRatio));
+        ctx.drawImage(logoImg, WIDTH - LOGO_MARGIN - lw, HEIGHT - LOGO_MARGIN - lh, lw, lh);
+      }
+
+      // 좌측 상단 현황
+      const remainingCnt = TOTAL_GIFTS - history.length;
+      ctx.font = FONT_SUB;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillStyle = rgb(remainingCnt > 0 ? GOLD_GLOW : [255, 130, 130]);
+      ctx.fillText(`남은 선물 : ${remainingCnt}개`, Math.floor(18 * UI_SCALE), Math.floor(14 * UI_SCALE));
+      if (history.length > 0) {
+        const recent = history.slice(-3).map((n) => `${n}번`).join(", ");
+        ctx.fillStyle = rgb([150, 165, 195]);
+        ctx.fillText(`최근 당첨 : ${recent}`, Math.floor(18 * UI_SCALE), Math.floor(38 * UI_SCALE));
+      }
+
+      // 1. 돌림판
+      drawWheel(ctx, wheelAngle, winningIdx, resultTimer * 6.5, history);
+
+      // 2. 조준선
+      if (state === STATE_SPINNING || state === STATE_CHARGING) {
+        drawAimGuide(ctx);
+      }
+
+      // 3. 중앙 버튼
+      const btnHovered = Math.hypot(pointerPos.x - WHEEL_CX, pointerPos.y - WHEEL_CY) <= BTN_R;
+      drawCenterButton(ctx, btnHovered, state === STATE_CHARGING, chargeTimer >= CHARGE_DURATION, state === STATE_SPINNING);
+
+      // 4. 화살
+      if (state === STATE_SPINNING || state === STATE_CHARGING) {
+        drawArrow(ctx, WHEEL_CX, arrowIdleY, 90.0, UI_SCALE, globalTime);
+      } else if (state === STATE_DECELERATING || state === STATE_SPOTLIGHT || state === STATE_RESULT) {
+        const stuckScreenAngle = mod(wheelAngle + arrowRelAngle, 360);
+        const rad = degToRad(stuckScreenAngle);
+        const tipX = WHEEL_CX + IMPACT_R * Math.cos(rad);
+        const tipY = WHEEL_CY + IMPACT_R * Math.sin(rad);
+        drawArrow(ctx, tipX, tipY, stuckScreenAngle, UI_SCALE, globalTime);
+      }
+
+      // 5. 스포트라이트
+      if (state === STATE_DECELERATING || state === STATE_SPOTLIGHT) {
+        const lockStart = spotlightDuration * spotlightLockRatio;
+        const lockElapsed = state === STATE_SPOTLIGHT ? Math.max(0.0, spotlightTimer - lockStart) : 0.0;
+        drawSpotlightOverlay(ctx, spotlightPos[0], spotlightPos[1], spotlightLocked, lockElapsed);
+      }
+
+      // 6. 파티클
+      for (const p of particles) p.draw(ctx);
+
+      // 7. 상태별 상단/컷인/결과 UI
+      if (state === STATE_SPINNING) {
+        drawScaledText(ctx, "과연 어떤 선물이 뽑힐까요 ?", FONT_STAGE_MD, GOLD_GLOW, WIDTH / 2, topTitleY, 1.0);
+      } else if (state === STATE_CHARGING) {
+        const progress = Math.min(1.0, chargeTimer / CHARGE_DURATION);
+        const scale = 0.5 + 0.5 * progress;
+        const sparkleCol = getCyclingColor(chargeTimer, 3.5);
+        const shimmer = 0.85 + 0.15 * Math.sin(chargeTimer * 14.0);
+        const finalCol = sparkleCol.map((c) => Math.min(255, Math.floor(c * shimmer)));
+        drawScaledText(ctx, "어떤 선물이 걸릴까 ~", FONT_STAGE_LG, finalCol, WIDTH / 2, topTitleY, scale);
+      } else if (state === STATE_CUTIN_FLIGHT) {
+        ctx.fillStyle = rgb([5, 7, 13], 240 / 255);
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        let popScale = 1.0;
+        if (cutinTimer < 0.16) popScale = 0.55 + (cutinTimer / 0.16) * 0.58;
+        else if (cutinTimer < 0.28) popScale = 1.13 - ((cutinTimer - 0.16) / 0.12) * 0.13;
+        drawScaledText(ctx, "쏘세요 !", FONT_STAGE_LG, [255, 105, 90], WIDTH / 2, Math.floor(165 * UI_SCALE), popScale);
+
+        // 컷인 오프스크린 렌더링
+        cCtx.fillStyle = rgb([22, 26, 40]);
+        cCtx.fillRect(0, 0, CUTIN_W, CUTIN_H);
+
+        for (const st of speedStreaks) st.draw(cCtx);
+
+        const rimEnterStart = 1.85;
+        const rimTargetX = CUTIN_W - Math.floor(105 * UI_SCALE);
+        if (cutinTimer >= rimEnterStart) {
+          const enterT = Math.min(1.0, (cutinTimer - rimEnterStart) / (CUTIN_IMPACT_TIME - rimEnterStart));
+          const easeT = 1.0 - Math.pow(1.0 - enterT, 2);
+          const rimX = CUTIN_W + 20 * UI_SCALE - (CUTIN_W + 20 * UI_SCALE - rimTargetX) * easeT;
+          drawSideWheelRim(cCtx, rimX, CUTIN_H, wheelAngle);
+        }
+
+        let arrowScale, tipX, vibY, tailWobble;
+        if (cutinTimer < CUTIN_IMPACT_TIME) {
+          const flyRatio = cutinTimer / CUTIN_IMPACT_TIME;
+          arrowScale = (0.92 + 0.16 * flyRatio) * UI_SCALE;
+          tipX = (390 + 85 * flyRatio) * UI_SCALE;
+          vibY = Math.sin(cutinTimer * 75.0) * (2.2 * UI_SCALE);
+          tailWobble = Math.sin(cutinTimer * 60.0) * (1.5 * UI_SCALE);
+        } else {
+          const postT = cutinTimer - CUTIN_IMPACT_TIME;
+          arrowScale = 1.08 * UI_SCALE;
+          tipX = rimTargetX + Math.floor(28 * UI_SCALE);
+          vibY = 0.0;
+          tailWobble = Math.sin(postT * 68.0) * (10.0 * UI_SCALE) * Math.exp(-postT * 8.5);
+        }
+
+        drawCloseupArrow(cCtx, tipX, CUTIN_H / 2 + vibY, arrowScale, tailWobble, globalTime);
+        for (const sp of cutinSparks) sp.draw(cCtx);
+
+        const shakeAmp = Math.floor(8 * UI_SCALE);
+        const sx = cutinShake > 0 ? randInt(-shakeAmp, shakeAmp) : 0;
+        const sy = cutinShake > 0 ? randInt(-shakeAmp, shakeAmp) : 0;
+        const boxX = Math.floor((WIDTH - CUTIN_W) / 2) + sx;
+        const boxY = Math.floor(240 * UI_SCALE) + sy;
+
+        ctx.fillStyle = rgb([8, 10, 16]);
+        ctx.fillRect(boxX + 5, boxY + 6, CUTIN_W, CUTIN_H);
+        ctx.drawImage(cutinCanvas, boxX, boxY);
+
+        ctx.strokeStyle = rgb(BEZEL_GOLD);
+        ctx.lineWidth = 4;
+        ctx.strokeRect(boxX, boxY, CUTIN_W, CUTIN_H);
+        ctx.strokeStyle = rgb(WHITE);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(boxX - 2, boxY - 2, CUTIN_W + 4, CUTIN_H + 4);
+      } else if (state === STATE_RESULT && winningIdx !== null) {
+        if (zoomActive) {
+          zoomModalRect = drawZoomInspector(ctx, wheelAngle, arrowRelAngle, winningIdx, resultTimer, globalTime, history);
+        }
+
+        let heroScale = 1.0;
+        if (resultTimer < 0.22) heroScale = 0.55 + (resultTimer / 0.22) * 0.53;
+        else if (resultTimer < 0.35) heroScale = 1.08 - ((resultTimer - 0.22) / 0.13) * 0.08;
+        drawScaledText(ctx, "행운의 당첨 번호 !", FONT_STAGE_LG, GOLD_GLOW, WIDTH / 2, topTitleY, heroScale);
+
+        // 우측 상단 확대 버튼
+        const zHovered = inRect(pointerPos.x, pointerPos.y, zoomBtnRect);
+        const zCol = zoomActive ? (zHovered ? [225, 70, 80] : [195, 52, 62]) : zHovered ? [62, 76, 112] : [42, 52, 78];
+        const zLabel = zoomActive ? "닫기 (Z)" : "확대 !";
+        drawRoundedRect(ctx, zoomBtnRect.x, zoomBtnRect.y, zoomBtnRect.w, zoomBtnRect.h, 8);
+        ctx.fillStyle = rgb(zCol);
+        ctx.fill();
+        ctx.strokeStyle = rgb(GOLD_GLOW);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = FONT_ZOOM_BADGE;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = rgb(zoomActive ? WHITE : GOLD_GLOW);
+        ctx.fillText(zLabel, zoomBtnRect.x + zoomBtnRect.w / 2, zoomBtnRect.y + zoomBtnRect.h / 2);
+
+        // 하단 결과 카드
+        const bannerW = Math.floor(500 * UI_SCALE);
+        const bannerH = Math.floor(90 * UI_SCALE);
+        const bannerX = WIDTH / 2 - bannerW / 2;
+        const bannerY = HEIGHT - Math.floor(166 * UI_SCALE);
+        drawRoundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 11);
+        ctx.fillStyle = rgb([25, 32, 50]);
+        ctx.fill();
+        ctx.strokeStyle = rgb(GOLD_GLOW);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.font = FONT_RESULT;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = rgb(WHITE);
+        ctx.fillText(`당첨 선물 : ${winningIdx + 1}번 !!`, WIDTH / 2, bannerY + Math.floor(30 * UI_SCALE));
+
+        if (resultTimer > 0.15) {
+          const cT = Math.min(1.0, (resultTimer - 0.15) / 0.25);
+          drawScaledText(ctx, "선물 획득을 축하합니다 !", FONT_CONGRATS, GOLD_GLOW, WIDTH / 2, bannerY + Math.floor(67 * UI_SCALE), 0.75 + 0.25 * cT, cT);
+        }
+
+        // 다음 추첨 / 전체 초기화 버튼
+        const allDrawn = history.length >= TOTAL_GIFTS;
+        const rHovered = inRect(pointerPos.x, pointerPos.y, resetRect);
+        const rCol = allDrawn ? (rHovered ? [225, 115, 55] : [195, 92, 38]) : rHovered ? [70, 145, 235] : [48, 115, 200];
+        const btnLabel = allDrawn ? "전체 초기화 (Space)" : "다음 선물 추첨 (Space)";
+        drawRoundedRect(ctx, resetRect.x, resetRect.y, resetRect.w, resetRect.h, 8);
+        ctx.fillStyle = rgb(rCol);
+        ctx.fill();
+        ctx.strokeStyle = rgb(WHITE);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.font = FONT_SUB;
+        ctx.fillStyle = rgb(WHITE);
+        ctx.fillText(btnLabel, resetRect.x + resetRect.w / 2, resetRect.y + resetRect.h / 2);
+      }
+    }
+
+    function loop(timestamp) {
+      if (!lastTimestamp) lastTimestamp = timestamp;
+      const dt = Math.min((timestamp - lastTimestamp) / 1000.0, 0.05);
+      lastTimestamp = timestamp;
+
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("load", () => {
+      resizeCanvas();
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>
