@@ -160,7 +160,6 @@
     const FONT_BTN = makeFont(24, true);
     const FONT_STAGE_MD = makeFont(38, true);
     const FONT_STAGE_LG = makeFont(54, true);
-    const FONT_GIMMICK = makeFont(58, true);
     const FONT_RESULT = makeFont(38, true);
     const FONT_CONGRATS = makeFont(26, true);
     const FONT_SUB = makeFont(19, false);
@@ -169,14 +168,14 @@
     // 돌림판 설정
     const NUM_SLICES = 10;
     const SLICE_ANGLE = 360.0 / NUM_SLICES;
-    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 29회 = 이미 나간 10개 + 남은 19개)
+    // 번호별 최대 당첨 가능 횟수 (1~9번: 1회, 10번: 29회 = 이미 나간 11개 + 남은 18개)
     const MAX_HITS_PER_SLICE = (num) => (num === 10 ? 29 : 1);
     const TOTAL_GIFTS = Array.from({ length: NUM_SLICES }, (_, i) => MAX_HITS_PER_SLICE(i + 1)).reduce((a, b) => a + b, 0); // 38개
-    // 일반 번호(1번, 6번)가 남아있을 때 10번 당첨 확률 80%, 1번 10%, 6번 10%
-    const TEN_PROB = 0.80;
-    // 지금까지 뽑힌 번호 (10번 10개 + 1·6번을 제외한 2,3,4,5,7,8,9번 각 1개 = 총 17개 차감)
-    // 남은 선물: 38 - 17 = 21개 (10번 19개, 1번 1개, 6번 1개)
-    const INITIAL_HISTORY = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 2, 3, 4, 5, 7, 8, 9];
+    // 일반 번호(6번)가 남아있을 때 10번 당첨 확률 85%, 6번 15%
+    const TEN_PROB = 0.85;
+    // 지금까지 뽑힌 번호 (10번 11개 + 6번을 제외한 1,2,3,4,5,7,8,9번 각 1개 = 총 19개 차감)
+    // 남은 선물: 38 - 19 = 19개 (10번 18개, 6번 1개)
+    const INITIAL_HISTORY = [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 1, 2, 3, 4, 5, 7, 8, 9];
 
     const WHEEL_CX = Math.floor(WIDTH / 2);
     const WHEEL_CY = Math.floor(395 * UI_SCALE); // 296
@@ -281,6 +280,32 @@
       return points;
     }
 
+    // 다음 추첨 번호 미리 결정 (컷인 화살 반짝임 기믹 연동을 위해 발사 직전에 확정)
+    function pickNextTargetIdx() {
+      const hitCounts = {};
+      for (const n of history) hitCounts[n] = (hitCounts[n] || 0) + 1;
+
+      let available = [];
+      for (let i = 0; i < NUM_SLICES; i++) {
+        if ((hitCounts[i + 1] || 0) < MAX_HITS_PER_SLICE(i + 1)) available.push(i);
+      }
+      if (!available.length) {
+        history = [...INITIAL_HISTORY];
+        available = Array.from({ length: NUM_SLICES }, (_, i) => i).filter((i) => {
+          const cnt = history.filter((n) => n === i + 1).length;
+          return cnt < MAX_HITS_PER_SLICE(i + 1);
+        });
+      }
+
+      // 고정 확률 추첨 (6번이 남았을 때: 10번 85% / 6번 15%)
+      const hasTen = available.includes(9);
+      const others = available.filter((idx) => idx !== 9);
+      if (hasTen && others.length > 0) {
+        return Math.random() < TEN_PROB ? 9 : choice(others);
+      }
+      return choice(available);
+    }
+
     // =========================================================
     // 3. 파티클 및 속도선 클래스
     // =========================================================
@@ -356,14 +381,13 @@
       }
     }
 
-    function spawnFirework(particles, cx, cy, baseColor) {
-      const count = 30;
+    function spawnFirework(particles, cx, cy, baseColor, count = 30, power = 1.0) {
       for (let i = 0; i < count; i++) {
         const angle = (Math.PI * 2 * i) / count + rand(-0.08, 0.08);
-        const speed = rand(2.2, 5.4);
+        const speed = rand(2.2, 5.4) * power;
         const col = lerpColor(baseColor, WHITE, rand(0.0, 0.45));
         particles.push(
-          new SparkParticle(cx, cy, Math.cos(angle) * speed, Math.sin(angle) * speed, col, rand(0.85, 1.35), randInt(3, 5), 0.06)
+          new SparkParticle(cx, cy, Math.cos(angle) * speed, Math.sin(angle) * speed, col, rand(0.85, 1.45), randInt(3, 6), 0.06)
         );
       }
     }
@@ -564,23 +588,25 @@
       targetCtx.fillText(label, WHEEL_CX, WHEEL_CY + offsetY);
     }
 
-    function drawTipSparkle(targetCtx, x, y, timeSec, scale = 1.0) {
+    function drawTipSparkle(targetCtx, x, y, timeSec, scale = 1.0, customColor = null) {
       const pulse = 0.65 + 0.35 * Math.sin(timeSec * 9.5);
       const rayLong = (16.0 + 5.0 * pulse) * scale;
       const rayShort = (7.5 + 2.5 * pulse) * scale;
       const coreR = Math.max(2, 3.8 * scale * pulse);
+      const glowOuter = customColor || [255, 240, 165];
+      const glowDiag = customColor ? lerpColor(customColor, WHITE, 0.35) : [255, 235, 145];
 
       targetCtx.save();
       targetCtx.translate(x, y);
 
       targetCtx.beginPath();
       targetCtx.arc(0, 0, rayLong * 0.72, 0, Math.PI * 2);
-      targetCtx.fillStyle = rgb([255, 240, 165], (65 / 255) * pulse);
+      targetCtx.fillStyle = rgb(glowOuter, (75 / 255) * pulse);
       targetCtx.fill();
 
       targetCtx.beginPath();
       targetCtx.arc(0, 0, rayLong * 0.36, 0, Math.PI * 2);
-      targetCtx.fillStyle = rgb([255, 252, 225], (130 / 255) * pulse);
+      targetCtx.fillStyle = rgb([255, 252, 225], (145 / 255) * pulse);
       targetCtx.fill();
 
       drawPolygon(targetCtx, [
@@ -597,7 +623,7 @@
       targetCtx.fill();
 
       const diag = rayShort * 0.707;
-      targetCtx.strokeStyle = rgb([255, 235, 145], (190 / 255) * pulse);
+      targetCtx.strokeStyle = rgb(glowDiag, (200 / 255) * pulse);
       targetCtx.lineWidth = Math.max(1, 1.6 * scale);
       targetCtx.beginPath();
       targetCtx.moveTo(-diag, -diag);
@@ -789,7 +815,7 @@
       drawTipSparkle(targetCtx, tipX, tipY, timeSec, scale);
     }
 
-    function drawCloseupArrow(targetCtx, tipX, centerY, scale = 1.0, tailWobble = 0.0, timeSec = 0.0) {
+    function drawCloseupArrow(targetCtx, tipX, centerY, scale = 1.0, tailWobble = 0.0, timeSec = 0.0, isSparkleMode = false) {
       const thick = scale * 1.45;
       const shaftLen = 245 * scale;
       const shaftH = Math.max(6, Math.floor(14 * thick));
@@ -827,11 +853,15 @@
         [headBaseX, centerY + headHalfH],
       ];
 
+      // 6번 당첨 시 컷인 화살 반짝반짝 글로우 기믹
+      const auraColor = isSparkleMode ? getCyclingColor(timeSec, 9.0) : [255, 224, 110];
+      const auraPulse = isSparkleMode ? 0.75 + 0.55 * Math.abs(Math.sin(timeSec * 18.0)) : 1.0;
+
       for (const [expand, alpha] of [[14 * thick, 36], [8 * thick, 70], [4 * thick, 110]]) {
-        const gCol = rgb([255, 224, 110], alpha / 255);
+        const gCol = rgb(auraColor, Math.min(0.85, (alpha * auraPulse) / 255));
         targetCtx.fillStyle = gCol;
         targetCtx.strokeStyle = gCol;
-        targetCtx.lineWidth = Math.max(2, expand * 2);
+        targetCtx.lineWidth = Math.max(2, expand * 2 * (isSparkleMode ? 1.25 : 1.0));
         targetCtx.lineJoin = "round";
         for (const fp of featherPolys) {
           drawPolygon(targetCtx, fp.poly);
@@ -848,7 +878,7 @@
       const outlineW = Math.max(2, 3 * scale);
       for (const { side, poly } of featherPolys) {
         drawPolygon(targetCtx, poly);
-        targetCtx.fillStyle = rgb([242, 184, 52]);
+        targetCtx.fillStyle = rgb(isSparkleMode ? lerpColor([242, 184, 52], auraColor, 0.55) : [242, 184, 52]);
         targetCtx.fill();
 
         drawPolygon(targetCtx, [
@@ -857,7 +887,7 @@
           [tailX + fLen * 0.68, tailY + side * (fH * 0.72)],
           [tailX + fLen * 0.92, tailY + side * (shaftH * 0.42)],
         ]);
-        targetCtx.fillStyle = rgb([255, 224, 112]);
+        targetCtx.fillStyle = rgb(isSparkleMode ? lerpColor([255, 224, 112], WHITE, 0.45) : [255, 224, 112]);
         targetCtx.fill();
 
         targetCtx.strokeStyle = rgb([175, 118, 22]);
@@ -880,7 +910,7 @@
       }
 
       drawPolygon(targetCtx, shaftPoly);
-      targetCtx.fillStyle = rgb([238, 218, 175]);
+      targetCtx.fillStyle = rgb(isSparkleMode ? lerpColor([238, 218, 175], WHITE, 0.35 + 0.35 * Math.sin(timeSec * 22.0)) : [238, 218, 175]);
       targetCtx.fill();
 
       targetCtx.beginPath();
@@ -897,14 +927,14 @@
 
       const ringW = 14 * scale;
       drawRoundedRect(targetCtx, neckX - ringW, centerY - shaftH * 0.62, ringW, shaftH * 1.24, 2);
-      targetCtx.fillStyle = rgb([245, 195, 65]);
+      targetCtx.fillStyle = rgb(isSparkleMode ? auraColor : [245, 195, 65]);
       targetCtx.fill();
       targetCtx.strokeStyle = rgb(ARROW_OUTLINE);
       targetCtx.lineWidth = 2;
       targetCtx.stroke();
 
       drawPolygon(targetCtx, headPoly);
-      targetCtx.fillStyle = rgb([225, 234, 248]);
+      targetCtx.fillStyle = rgb(isSparkleMode ? lerpColor([225, 234, 248], auraColor, 0.4) : [225, 234, 248]);
       targetCtx.fill();
 
       drawPolygon(targetCtx, [
@@ -927,7 +957,16 @@
       targetCtx.lineWidth = outlineW;
       targetCtx.stroke();
 
-      drawTipSparkle(targetCtx, tipX, centerY, timeSec, scale * 1.25);
+      // 6번일 경우 화살대 위에도 반짝이는 별빛이 여러 개 톡톡 튀도록 추가
+      if (isSparkleMode) {
+        drawTipSparkle(targetCtx, tipX, centerY, timeSec * 1.8, scale * 1.75, auraColor);
+        const s1x = tailX + (neckX - tailX) * 0.35;
+        const s2x = tailX + (neckX - tailX) * 0.72;
+        drawTipSparkle(targetCtx, s1x, centerY - shaftH * 0.65, timeSec * 2.2 + 1.1, scale * 0.85, [255, 235, 110]);
+        drawTipSparkle(targetCtx, s2x, centerY + shaftH * 0.65, timeSec * 2.5 + 2.4, scale * 0.9, [115, 235, 255]);
+      } else {
+        drawTipSparkle(targetCtx, tipX, centerY, timeSec, scale * 1.25);
+      }
     }
 
     function drawSideWheelRim(targetCtx, rimX, boxH, wheelAngle) {
@@ -993,7 +1032,7 @@
       targetCtx.stroke();
     }
 
-    function drawSpotlightOverlay(targetCtx, spotX, spotY, isLocked, lockElapsed, isTwistActive, twistTime) {
+    function drawSpotlightOverlay(targetCtx, spotX, spotY, isLocked, lockElapsed) {
       const pulse = isLocked ? 1.0 - 0.05 * Math.sin(Math.min(1.0, lockElapsed / 0.22) * Math.PI) : 1.0;
       const brushR = Math.floor(SPOTLIGHT_RADIUS * pulse);
       const innerR = Math.max(0, brushR - SPOTLIGHT_FEATHER);
@@ -1017,16 +1056,10 @@
       targetCtx.drawImage(spotlightCanvas, 0, 0);
 
       const ringInset = Math.floor(24 * UI_SCALE);
-      let ringStroke = isLocked ? rgb([255, 232, 130], 125 / 255) : rgb([255, 245, 200], 68 / 255);
-      if (isTwistActive) {
-        const blinkIdx = Math.floor(twistTime * 16) % 2;
-        ringStroke = blinkIdx === 0 ? rgb([255, 65, 95], 0.92) : rgb([70, 235, 255], 0.92);
-      }
-
       targetCtx.beginPath();
       targetCtx.arc(spotX, spotY, brushR - ringInset, 0, Math.PI * 2);
-      targetCtx.strokeStyle = ringStroke;
-      targetCtx.lineWidth = isTwistActive ? 4 : 2;
+      targetCtx.strokeStyle = isLocked ? rgb([255, 232, 130], 125 / 255) : rgb([255, 245, 200], 68 / 255);
+      targetCtx.lineWidth = 2;
       targetCtx.stroke();
 
       if (isLocked && lockElapsed < 0.35) {
@@ -1034,10 +1067,8 @@
         const expandR = brushR - ringInset + 32 * UI_SCALE * ringT;
         targetCtx.beginPath();
         targetCtx.arc(spotX, spotY, expandR, 0, Math.PI * 2);
-        targetCtx.strokeStyle = isTwistActive
-          ? rgb([255, 80, 120], (210 * (1.0 - ringT)) / 255)
-          : rgb([255, 225, 100], (165 * (1.0 - ringT)) / 255);
-        targetCtx.lineWidth = isTwistActive ? 3 : 2;
+        targetCtx.strokeStyle = rgb([255, 225, 100], ((165 * (1.0 - ringT)) / 255));
+        targetCtx.lineWidth = 2;
         targetCtx.stroke();
       }
     }
@@ -1198,6 +1229,7 @@
     let cutinImpacted = false;
     let cutinShake = 0;
     let cutinSparks = [];
+    let plannedTargetIdx = null; // 컷인 시작 시 미리 결정되는 당첨 인덱스
 
     const speedStreaks = [];
     for (let i = 0; i < 11; i++) speedStreaks.push(new SpeedStreak(CUTIN_W, CUTIN_H, false));
@@ -1211,7 +1243,6 @@
     let spotlightPos = [WHEEL_CX, WHEEL_CY - Math.floor(180 * UI_SCALE)];
     let spotlightLocked = false;
     let pendingWinningIdx = null;
-    let isTwistSpotlight = false; // 10번이 아닐 때 발동되는 반전 기믹 플래그
 
     let alignStartAngle = 0.0;
     let alignTargetAngle = 0.0;
@@ -1262,6 +1293,7 @@
       cutinImpacted = false;
       cutinShake = 0;
       cutinSparks = [];
+      plannedTargetIdx = pickNextTargetIdx(); // 컷인 화살 반짝임 연동을 위해 미리 결정
       for (const st of speedStreaks) st.reset(true);
       chargeTimer = 0.0;
       holdSource = null;
@@ -1284,8 +1316,8 @@
       wheelSpeed = rand(8.8, 10.5);
       winningIdx = null;
       pendingWinningIdx = null;
+      plannedTargetIdx = null;
       spotlightLocked = false;
-      isTwistSpotlight = false;
       zoomActive = false;
       resultTimer = 0.0;
       fireworkQueue = [];
@@ -1381,26 +1413,48 @@
         wheelAngle = mod(wheelAngle + wheelSpeed * frameScale, 360);
         cutinTimer += dt;
 
+        const isSixSpecial = plannedTargetIdx === 5;
         const streakSpeedScale = cutinTimer < CUTIN_IMPACT_TIME ? 1.0 : 0.08;
         for (const st of speedStreaks) st.update(dt, streakSpeedScale);
 
+        // 6번 당첨 시 화살이 날아가는 도중 반짝반짝 빛나는 트레일 파티클 방출
+        if (isSixSpecial && cutinTimer < CUTIN_IMPACT_TIME && Math.random() < 0.72 * frameScale) {
+          const flyRatio = cutinTimer / CUTIN_IMPACT_TIME;
+          const tipX = (390 + 85 * flyRatio) * UI_SCALE;
+          const sx = tipX - rand(20, 220) * UI_SCALE;
+          const sy = CUTIN_H / 2 + rand(-34, 34) * UI_SCALE;
+          cutinSparks.push(
+            new SparkParticle(
+              sx,
+              sy,
+              rand(-5.5, -1.8),
+              rand(-1.8, 1.8),
+              choice(SPARKLE_COLORS.concat([WHITE, GOLD_GLOW])),
+              rand(0.28, 0.55),
+              randInt(3, 6),
+              0.0
+            )
+          );
+        }
+
         if (cutinTimer >= CUTIN_IMPACT_TIME && !cutinImpacted) {
           cutinImpacted = true;
-          cutinShake = 12;
+          cutinShake = isSixSpecial ? 16 : 12;
           const impactX = CUTIN_W - Math.floor(102 * UI_SCALE);
           const impactY = CUTIN_H / 2;
-          for (let i = 0; i < 28; i++) {
+          const burstCnt = isSixSpecial ? 46 : 28;
+          for (let i = 0; i < burstCnt; i++) {
             const ang = rand(Math.PI * 0.55, Math.PI * 1.45);
-            const spd = rand(3.0, 9.5);
+            const spd = rand(3.0, isSixSpecial ? 11.5 : 9.5);
             cutinSparks.push(
               new SparkParticle(
                 impactX,
                 impactY,
                 Math.cos(ang) * spd,
                 Math.sin(ang) * spd,
-                choice([GOLD_GLOW, WHITE, [255, 110, 90]]),
-                rand(0.25, 0.45),
-                randInt(3, 6),
+                choice(isSixSpecial ? SPARKLE_COLORS.concat([WHITE, GOLD_GLOW]) : [GOLD_GLOW, WHITE, [255, 110, 90]]),
+                rand(0.25, isSixSpecial ? 0.65 : 0.45),
+                randInt(3, isSixSpecial ? 7 : 6),
                 0.12
               )
             );
@@ -1415,36 +1469,7 @@
           state = STATE_DECELERATING;
           decelTimer = 0.0;
 
-          const hitCounts = {};
-          for (const n of history) hitCounts[n] = (hitCounts[n] || 0) + 1;
-
-          let available = [];
-          for (let i = 0; i < NUM_SLICES; i++) {
-            if ((hitCounts[i + 1] || 0) < MAX_HITS_PER_SLICE(i + 1)) available.push(i);
-          }
-          if (!available.length) {
-            history = [...INITIAL_HISTORY];
-            available = Array.from({ length: NUM_SLICES }, (_, i) => i).filter((i) => {
-              const cnt = history.filter((n) => n === i + 1).length;
-              return cnt < MAX_HITS_PER_SLICE(i + 1);
-            });
-          }
-
-          // 고정 확률 추첨 (1번, 6번이 모두 남았을 때: 10번 80% / 1번 10% / 6번 10%)
-          const hasTen = available.includes(9);
-          const others = available.filter((idx) => idx !== 9);
-          let targetIdx;
-
-          if (hasTen && others.length > 0) {
-            if (Math.random() < TEN_PROB) {
-              targetIdx = 9;
-            } else {
-              targetIdx = choice(others); // 1번, 6번이 남았을 때 각각 10%씩 균등 분배
-            }
-          } else {
-            targetIdx = choice(available);
-          }
-
+          const targetIdx = plannedTargetIdx !== null ? plannedTargetIdx : pickNextTargetIdx();
           arrowRelAngle = (targetIdx + rand(0.22, 0.78)) * SLICE_ANGLE;
           decelFriction = rand(0.958, 0.968);
         }
@@ -1467,8 +1492,7 @@
           spotlightTimer = 0.0;
           spotlightLocked = false;
           pendingWinningIdx = Math.floor(arrowRelAngle / SLICE_ANGLE) % NUM_SLICES;
-          isTwistSpotlight = pendingWinningIdx !== 9; // 10번이 아닐 경우(1번 or 6번) 반전 기믹 발동!
-          spotlightDuration = isTwistSpotlight ? 2.15 : rand(1.25, 1.55);
+          spotlightDuration = rand(1.25, 1.55);
 
           const stuckScreenAngle = mod(wheelAngle + arrowRelAngle, 360);
           spotlightWaypoints = buildSpotlightWaypoints(spotlightPos, stuckScreenAngle);
@@ -1502,11 +1526,25 @@
           alignTargetAngle = mod(270.0 - sliceCenterRel, 360.0);
           alignDiff = mod(alignTargetAngle - alignStartAngle + 180.0, 360.0) - 180.0;
 
-          fireworkQueue = [
-            [0.05, Math.floor(175 * UI_SCALE), Math.floor(185 * UI_SCALE), [255, 215, 95]],
-            [0.28, WIDTH - Math.floor(175 * UI_SCALE), Math.floor(195 * UI_SCALE), [115, 215, 255]],
-            [0.55, WIDTH / 2, Math.floor(130 * UI_SCALE), [255, 140, 155]],
-          ];
+          if (winningIdx === 5) {
+            // 6번 당첨 시 기존보다 훨씬 화려한 다중 연쇄 폭죽
+            fireworkQueue = [
+              [0.02, Math.floor(150 * UI_SCALE), Math.floor(165 * UI_SCALE), [255, 215, 95], 45, 1.35],
+              [0.14, WIDTH - Math.floor(150 * UI_SCALE), Math.floor(175 * UI_SCALE), [115, 235, 255], 45, 1.35],
+              [0.28, WIDTH / 2, Math.floor(115 * UI_SCALE), [255, 120, 175], 50, 1.45],
+              [0.45, Math.floor(220 * UI_SCALE), Math.floor(280 * UI_SCALE), [125, 245, 180], 40, 1.25],
+              [0.62, WIDTH - Math.floor(220 * UI_SCALE), Math.floor(280 * UI_SCALE), [215, 155, 255], 40, 1.25],
+              [0.82, WIDTH / 2, Math.floor(200 * UI_SCALE), GOLD_GLOW, 55, 1.5],
+              [1.10, Math.floor(175 * UI_SCALE), Math.floor(185 * UI_SCALE), [255, 140, 155], 42, 1.3],
+              [1.32, WIDTH - Math.floor(175 * UI_SCALE), Math.floor(195 * UI_SCALE), [255, 225, 100], 42, 1.3],
+            ];
+          } else {
+            fireworkQueue = [
+              [0.05, Math.floor(175 * UI_SCALE), Math.floor(185 * UI_SCALE), [255, 215, 95], 30, 1.0],
+              [0.28, WIDTH - Math.floor(175 * UI_SCALE), Math.floor(195 * UI_SCALE), [115, 215, 255], 30, 1.0],
+              [0.55, WIDTH / 2, Math.floor(130 * UI_SCALE), [255, 140, 155], 30, 1.0],
+            ];
+          }
         }
       } else if (state === STATE_RESULT) {
         resultTimer += dt;
@@ -1520,10 +1558,28 @@
 
         const remainingFw = [];
         for (const fw of fireworkQueue) {
-          if (resultTimer >= fw[0]) spawnFirework(particles, fw[1], fw[2], fw[3]);
+          if (resultTimer >= fw[0]) spawnFirework(particles, fw[1], fw[2], fw[3], fw[4] || 30, fw[5] || 1.0);
           else remainingFw.push(fw);
         }
         fireworkQueue = remainingFw;
+
+        // 6번 당첨 시 결과 화면에서도 스파클 입자가 계속 반짝이며 올라오도록 연출
+        if (winningIdx === 5 && Math.random() < 0.42 * frameScale) {
+          const sx = rand(WIDTH * 0.1, WIDTH * 0.9);
+          const sy = rand(HEIGHT * 0.15, HEIGHT * 0.78);
+          particles.push(
+            new SparkParticle(
+              sx,
+              sy,
+              rand(-0.9, 0.9),
+              rand(-1.8, -0.4),
+              choice(SPARKLE_COLORS.concat([WHITE, GOLD_GLOW])),
+              rand(0.55, 1.05),
+              randInt(3, 5),
+              0.02
+            )
+          );
+        }
       }
 
       for (const p of particles) p.update(dt);
@@ -1531,15 +1587,6 @@
     }
 
     function render() {
-      ctx.save();
-
-      // 10번이 아닐 때 스포트라이트 구간에서 화면 미세 쉐이크
-      const isTwistActive = state === STATE_SPOTLIGHT && isTwistSpotlight;
-      if (isTwistActive) {
-        const shakeAmt = Math.floor(4.5 * UI_SCALE);
-        ctx.translate(randInt(-shakeAmt, shakeAmt), randInt(-shakeAmt, shakeAmt));
-      }
-
       ctx.fillStyle = rgb(BG_COLOR);
       ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
@@ -1594,30 +1641,7 @@
       if (state === STATE_DECELERATING || state === STATE_SPOTLIGHT) {
         const lockStart = spotlightDuration * spotlightLockRatio;
         const lockElapsed = state === STATE_SPOTLIGHT ? Math.max(0.0, spotlightTimer - lockStart) : 0.0;
-        drawSpotlightOverlay(ctx, spotlightPos[0], spotlightPos[1], spotlightLocked, lockElapsed, isTwistActive, spotlightTimer);
-
-        // 반전 기믹: 화면 깜빡임 & 경고 문구 "10번이 아닐수도 !!?"
-        if (isTwistActive) {
-          const strobePhase = Math.floor(spotlightTimer * 14) % 3;
-          if (strobePhase === 0) {
-            ctx.fillStyle = "rgba(255, 45, 85, 0.22)";
-            ctx.fillRect(0, 0, WIDTH, HEIGHT);
-          } else if (strobePhase === 1) {
-            ctx.fillStyle = "rgba(65, 225, 255, 0.14)";
-            ctx.fillRect(0, 0, WIDTH, HEIGHT);
-          }
-
-          // 경고 테두리 점멸
-          ctx.strokeStyle = strobePhase === 0 ? rgb([255, 65, 95], 0.9) : rgb([70, 235, 255], 0.9);
-          ctx.lineWidth = 8;
-          ctx.strokeRect(4, 4, WIDTH - 8, HEIGHT - 8);
-
-          // 바운스 + 깜빡임 텍스트
-          const bounce = 1.0 + 0.12 * Math.sin(spotlightTimer * 24.0);
-          const textCol = strobePhase === 0 ? [255, 95, 115] : strobePhase === 1 ? [255, 235, 95] : [115, 240, 255];
-          const textAlpha = Math.floor(spotlightTimer * 18) % 2 === 0 ? 1.0 : 0.72;
-          drawScaledText(ctx, "10번이 아닐수도 !!?", FONT_GIMMICK, textCol, WIDTH / 2, Math.floor(96 * UI_SCALE), bounce, textAlpha);
-        }
+        drawSpotlightOverlay(ctx, spotlightPos[0], spotlightPos[1], spotlightLocked, lockElapsed);
       }
 
       // 6. 파티클
@@ -1637,6 +1661,7 @@
         ctx.fillStyle = rgb([5, 7, 13], 240 / 255);
         ctx.fillRect(0, 0, WIDTH, HEIGHT);
 
+        const isSixSpecial = plannedTargetIdx === 5;
         let popScale = 1.0;
         if (cutinTimer < 0.16) popScale = 0.55 + (cutinTimer / 0.16) * 0.58;
         else if (cutinTimer < 0.28) popScale = 1.13 - ((cutinTimer - 0.16) / 0.12) * 0.13;
@@ -1672,7 +1697,7 @@
           tailWobble = Math.sin(postT * 68.0) * (10.0 * UI_SCALE) * Math.exp(-postT * 8.5);
         }
 
-        drawCloseupArrow(cCtx, tipX, CUTIN_H / 2 + vibY, arrowScale, tailWobble, globalTime);
+        drawCloseupArrow(cCtx, tipX, CUTIN_H / 2 + vibY, arrowScale, tailWobble, globalTime, isSixSpecial);
         for (const sp of cutinSparks) sp.draw(cCtx);
 
         const shakeAmp = Math.floor(8 * UI_SCALE);
@@ -1685,13 +1710,23 @@
         ctx.fillRect(boxX + 5, boxY + 6, CUTIN_W, CUTIN_H);
         ctx.drawImage(cutinCanvas, boxX, boxY);
 
-        ctx.strokeStyle = rgb(BEZEL_GOLD);
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = rgb(isSixSpecial ? getCyclingColor(globalTime, 6.0) : BEZEL_GOLD);
+        ctx.lineWidth = isSixSpecial ? 5 : 4;
         ctx.strokeRect(boxX, boxY, CUTIN_W, CUTIN_H);
         ctx.strokeStyle = rgb(WHITE);
         ctx.lineWidth = 2;
         ctx.strokeRect(boxX - 2, boxY - 2, CUTIN_W + 4, CUTIN_H + 4);
       } else if (state === STATE_RESULT && winningIdx !== null) {
+        if (winningIdx === 5) {
+          // 6번 당첨 시 화려한 레인보우 아우라 테두리 & 은은한 광채
+          const rainbowCol = getCyclingColor(resultTimer, 4.5);
+          ctx.fillStyle = rgb(rainbowCol, 0.08 + 0.05 * Math.sin(resultTimer * 10.0));
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+          ctx.strokeStyle = rgb(rainbowCol, 0.85);
+          ctx.lineWidth = 10;
+          ctx.strokeRect(5, 5, WIDTH - 10, HEIGHT - 10);
+        }
+
         if (zoomActive) {
           zoomModalRect = drawZoomInspector(ctx, wheelAngle, arrowRelAngle, winningIdx, resultTimer, globalTime, history);
         }
@@ -1699,7 +1734,10 @@
         let heroScale = 1.0;
         if (resultTimer < 0.22) heroScale = 0.55 + (resultTimer / 0.22) * 0.53;
         else if (resultTimer < 0.35) heroScale = 1.08 - ((resultTimer - 0.22) / 0.13) * 0.08;
-        drawScaledText(ctx, "행운의 당첨 번호 !", FONT_STAGE_LG, GOLD_GLOW, WIDTH / 2, topTitleY, heroScale);
+        const isSixWin = winningIdx === 5;
+        const heroCol = isSixWin ? getCyclingColor(resultTimer, 5.5) : GOLD_GLOW;
+        const heroScaleFinal = isSixWin ? heroScale * (1.0 + 0.06 * Math.sin(resultTimer * 12.0)) : heroScale;
+        drawScaledText(ctx, isSixWin ? "대박! 행운의 당첨 번호 !" : "행운의 당첨 번호 !", FONT_STAGE_LG, heroCol, WIDTH / 2, topTitleY, heroScaleFinal);
 
         // 우측 상단 확대 버튼
         const zHovered = inRect(pointerPos.x, pointerPos.y, zoomBtnRect);
@@ -1725,19 +1763,28 @@
         drawRoundedRect(ctx, bannerX, bannerY, bannerW, bannerH, 11);
         ctx.fillStyle = rgb([25, 32, 50]);
         ctx.fill();
-        ctx.strokeStyle = rgb(GOLD_GLOW);
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = rgb(isSixWin ? getCyclingColor(resultTimer, 6.0) : GOLD_GLOW);
+        ctx.lineWidth = isSixWin ? 4 : 2;
         ctx.stroke();
 
         ctx.font = FONT_RESULT;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = rgb(WHITE);
+        ctx.fillStyle = rgb(isSixWin ? getCyclingColor(resultTimer, 4.0) : WHITE);
         ctx.fillText(`당첨 선물 : ${winningIdx + 1}번 !!`, WIDTH / 2, bannerY + Math.floor(30 * UI_SCALE));
 
         if (resultTimer > 0.15) {
           const cT = Math.min(1.0, (resultTimer - 0.15) / 0.25);
-          drawScaledText(ctx, "선물 획득을 축하합니다 !", FONT_CONGRATS, GOLD_GLOW, WIDTH / 2, bannerY + Math.floor(67 * UI_SCALE), 0.75 + 0.25 * cT, cT);
+          drawScaledText(
+            ctx,
+            isSixWin ? "★ 특별 선물 획득을 축하합니다 ! ★" : "선물 획득을 축하합니다 !",
+            FONT_CONGRATS,
+            GOLD_GLOW,
+            WIDTH / 2,
+            bannerY + Math.floor(67 * UI_SCALE),
+            0.75 + 0.25 * cT,
+            cT
+          );
         }
 
         // 다음 추첨 / 전체 초기화 버튼
@@ -1755,8 +1802,6 @@
         ctx.fillStyle = rgb(WHITE);
         ctx.fillText(btnLabel, resetRect.x + resetRect.w / 2, resetRect.y + resetRect.h / 2);
       }
-
-      ctx.restore();
     }
 
     function loop(timestamp) {
